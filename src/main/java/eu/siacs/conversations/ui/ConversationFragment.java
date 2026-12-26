@@ -173,6 +173,7 @@ import eu.siacs.conversations.entities.ReadByMarker;
 import eu.siacs.conversations.entities.Transferable;
 import eu.siacs.conversations.entities.TransferablePlaceholder;
 import eu.siacs.conversations.http.HttpDownloadConnection;
+import eu.siacs.conversations.persistance.DatabaseBackend;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.services.CallIntegrationConnectionService;
 import eu.siacs.conversations.services.QuickConversationsService;
@@ -307,6 +308,7 @@ public class ConversationFragment extends XmppFragment
     protected CommandAdapter commandAdapter;
     private MediaPreviewAdapter mediaPreviewAdapter;
     private String lastMessageUuid = null;
+    private int savedMessagesFilter = 0;
     private Conversation conversation;
     private FragmentConversationBinding binding;
     private Toast messageLoaderToast;
@@ -403,6 +405,10 @@ public class ConversationFragment extends XmppFragment
             };
 
     private void loadMoreMessages(boolean paginateBackward, boolean paginationForward) {
+        if (savedMessagesFilter != 0) {
+            // while an attachment filter is active, do not mix unfiltered messages in
+            return;
+        }
         if (paginateBackward && !conversation.messagesLoaded.get()) {
             paginateBackward = false;
         }
@@ -1460,6 +1466,18 @@ public class ConversationFragment extends XmppFragment
         final MenuItem menuTogglePinned = menu.findItem(R.id.action_toggle_pinned);
         final MenuItem menuArchiveChat = menu.findItem(R.id.action_archive);
 
+        final MenuItem menuFilterAttachments = menu.findItem(R.id.action_filter_attachments);
+        if (menuFilterAttachments != null) {
+            final boolean showFilter = conversation != null && conversation.isSavedMessages();
+            menuFilterAttachments.setVisible(showFilter);
+            if (showFilter) {
+                final MenuItem checkedFilterItem = menu.findItem(savedMessagesFilterMenuItemId());
+                if (checkedFilterItem != null) {
+                    checkedFilterItem.setChecked(true);
+                }
+            }
+        }
+
         if (conversation != null) {
             if (conversation.getMode() == Conversation.MODE_MULTI) {
                 menuContactDetails.setVisible(false);
@@ -2482,10 +2500,83 @@ public class ConversationFragment extends XmppFragment
             case R.id.action_refresh_feature_discovery:
                 refreshFeatureDiscovery();
                 return true;
+            case R.id.filter_all:
+            case R.id.filter_media:
+            case R.id.filter_files:
+            case R.id.filter_audio:
+            case R.id.filter_links:
+                applySavedMessagesFilter(item.getItemId());
+                return true;
             default:
                 break;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    private void applySavedMessagesFilter(final int itemId) {
+        final int filterType;
+        if (itemId == R.id.filter_media) {
+            filterType = DatabaseBackend.FILTER_MEDIA;
+        } else if (itemId == R.id.filter_files) {
+            filterType = DatabaseBackend.FILTER_FILES;
+        } else if (itemId == R.id.filter_audio) {
+            filterType = DatabaseBackend.FILTER_AUDIO;
+        } else if (itemId == R.id.filter_links) {
+            filterType = DatabaseBackend.FILTER_LINKS;
+        } else {
+            filterType = DatabaseBackend.FILTER_ALL;
+        }
+        savedMessagesFilter = filterType;
+        if (filterType == DatabaseBackend.FILTER_ALL) {
+            // reset to the standard feed
+            refresh(false);
+        } else {
+            loadFilteredMessages(filterType);
+        }
+    }
+
+    private void loadFilteredMessages(final int filterType) {
+        final Conversation conv = this.conversation;
+        if (conv == null || binding == null) {
+            return;
+        }
+        requireXmppActivity()
+                .xmppConnectionService
+                .loadFilteredMessages(
+                        conv,
+                        filterType,
+                        200,
+                        (messages, loadedConversation) ->
+                                runOnUiThreadQuiet(
+                                        () -> {
+                                            if (this.conversation != loadedConversation
+                                                    || savedMessagesFilter != filterType) {
+                                                return;
+                                            }
+                                            synchronized (messageList) {
+                                                messageList.clear();
+                                                messageList.addAll(messages);
+                                            }
+                                            messageListAdapter.notifyDataSetChanged();
+                                            binding.messagesView.setSelection(
+                                                    Math.max(0, messageList.size() - 1));
+                                        }));
+    }
+
+    @IdRes
+    private int savedMessagesFilterMenuItemId() {
+        switch (savedMessagesFilter) {
+            case DatabaseBackend.FILTER_MEDIA:
+                return R.id.filter_media;
+            case DatabaseBackend.FILTER_FILES:
+                return R.id.filter_files;
+            case DatabaseBackend.FILTER_AUDIO:
+                return R.id.filter_audio;
+            case DatabaseBackend.FILTER_LINKS:
+                return R.id.filter_links;
+            default:
+                return R.id.filter_all;
+        }
     }
 
     private Message createExtensionSourceMessage(final File file) {
@@ -3717,6 +3808,9 @@ public class ConversationFragment extends XmppFragment
         }
         final Conversation originalConversation = this.conversation;
         this.conversation = conversation;
+        if (originalConversation != conversation) {
+            savedMessagesFilter = 0;
+        }
         // once we set the conversation all is good and it will automatically do the right thing in
         // onStart()
         if (this.binding == null) {
@@ -4352,7 +4446,7 @@ public class ConversationFragment extends XmppFragment
             if (this.conversation != null) {
                 if (messageListAdapter.hasSelection()) {
                     if (notifyConversationRead) binding.messagesView.postDelayed(this::refresh, 1000L);
-                } else {
+                } else if (savedMessagesFilter == 0) {
                     conversation.populateWithMessages(this.messageList, requireXmppActivity().xmppConnectionService);
                     try {
                         updateStatusMessages();

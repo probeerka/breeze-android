@@ -93,6 +93,32 @@
         android:title="@string/invite_contact"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_filter_attachments"
+        android:orderInCategory="47"
+        android:title="@string/filter_attachments"
+        android:visible="false"
+        app:showAsAction="never">
+        <menu>
+            <group android:checkableBehavior="single">
+                <item
+                    android:id="@+id/filter_all"
+                    android:title="@string/filter_all" />
+                <item
+                    android:id="@+id/filter_media"
+                    android:title="@string/filter_media" />
+                <item
+                    android:id="@+id/filter_files"
+                    android:title="@string/filter_files" />
+                <item
+                    android:id="@+id/filter_audio"
+                    android:title="@string/filter_audio" />
+                <item
+                    android:id="@+id/filter_links"
+                    android:title="@string/filter_links" />
+            </group>
+        </menu>
+    </item>
+    <item
         android:id="@+id/action_search"
         android:orderInCategory="48"
         android:title="@string/search_messages"

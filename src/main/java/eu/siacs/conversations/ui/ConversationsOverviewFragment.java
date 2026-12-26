@@ -479,8 +479,24 @@ public class ConversationsOverviewFragment extends XmppFragment {
             case R.id.action_easy_invite:
                 selectAccountToStartEasyInvite();
                 return true;
+            case R.id.action_saved_messages:
+                openSavedMessages();
+                return true;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    private void openSavedMessages() {
+        final XmppConnectionService xmppConnectionService =
+                requireXmppActivity().xmppConnectionService;
+        final Account account = AccountUtils.getFirstEnabled(xmppConnectionService);
+        if (account == null) {
+            return;
+        }
+        final Conversation conversation =
+                xmppConnectionService.findOrCreateConversation(
+                        account, account.getJid().asBareJid(), false, true);
+        ((ConversationsActivity) getActivity()).openConversation(conversation, null);
     }
 
     private void selectAccountToStartEasyInvite() {

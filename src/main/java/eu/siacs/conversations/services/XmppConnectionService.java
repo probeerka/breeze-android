@@ -2621,6 +2621,19 @@ public class XmppConnectionService extends Service {
         mDatabaseReaderExecutor.execute(runnable);
     }
 
+    public void loadFilteredMessages(
+            final Conversation conversation,
+            final int filterType,
+            final int limit,
+            final OnFilteredMessagesLoaded callback) {
+        mDatabaseReaderExecutor.execute(
+                () -> {
+                    final List<Message> messages =
+                            databaseBackend.getFilteredMessages(conversation, filterType, limit);
+                    callback.onFilteredMessagesLoaded(messages, conversation);
+                });
+    }
+
     public List<Account> getAccounts() {
         return this.accounts;
     }
@@ -4931,6 +4944,10 @@ public class XmppConnectionService extends Service {
         void onMoreMessagesLoaded(int count, Conversation conversation);
 
         void informUser(int r);
+    }
+
+    public interface OnFilteredMessagesLoaded {
+        void onFilteredMessagesLoaded(List<Message> messages, Conversation conversation);
     }
 
     public interface OnAffiliationChanged {
