@@ -61,7 +61,7 @@ local function cancel_timer(user_jid, msg_id)
 end
 
 local function deliver_message(user_jid, msg_id)
-    local username = jid_split(user_jid);
+    local username, host = jid_split(user_jid);
     if not username then return; end
 
     cancel_timer(user_jid, msg_id);
@@ -88,10 +88,37 @@ local function deliver_message(user_jid, msg_id)
 
     -- xml.parse уже возвращает станзу, preserialize/deserialize не нужен
     local out_stanza = parsed;
-    out_stanza.attr.from = user_jid;
+    out_stanza.attr.xmlns = nil; -- внутренний формат Prosody
+    out_stanza.attr.from = user_jid; -- bare JID отправителя, без ресурса
+    out_stanza.attr.id = msg_id;
+
+    -- Убираем хинты, из-за которых mod_mam и mod_carbons пропускают станзу
+    -- (клиент мог поставить их при первичной постановке в очередь)
+    out_stanza:maptags(function(tag)
+        if tag.attr.xmlns == "urn:xmpp:hints"
+            and (tag.name == "no-store" or tag.name == "no-copy") then
+            return nil;
+        end
+        return tag;
+    end);
 
     module:log("debug", "Delivering scheduled message %s from %s to %s", msg_id, user_jid, tostring(out_stanza.attr.to));
-    module:send(out_stanza);
+
+    -- Пропускаем станзу через исходящий пайплайн отправителя: core_process_stanza
+    -- выстреливает pre-message/* на хосте отправителя, где её перехватывают
+    -- mod_mam (архивация) и mod_carbons (рассылка <sent/> на другие клиенты).
+    -- fake_origin не совпадает ни с одной реальной сессией, поэтому карбоны
+    -- получат все онлайн-клиенты отправителя, включая Cheogram.
+    -- module:send не вызываем — core_process_stanza сам доставит станзу получателю.
+    local fake_origin = {
+        type = "c2s";
+        username = username;
+        host = host;
+        full_jid = user_jid;
+        send = function() end;
+        log = module._log;
+    };
+    prosody.core_process_stanza(fake_origin, out_stanza);
 end
 
 -- Счётчик для растягивания доставки просроченных сообщений (после рестарта)
@@ -222,7 +249,10 @@ module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
         id = msg_id,
         to = jid_bare(to_jid),
         deliver_at = deliver_at,
-        preview = extract_preview(msg_clone),
+        -- Extract from the original stanza: msg_clone has had its xmlns cleared,
+        -- and get_child_text("body") matches the body's inherited namespace against
+        -- the parent's attr.xmlns, which no longer matches after clearing.
+        preview = extract_preview(msg_stanza),
         stanza = stanza_str,
     };
 
@@ -235,6 +265,9 @@ module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
     end
 
     arm_timer(user_jid, msg_id, deliver_at);
+
+    module:log("info", "Scheduled message %s for %s: preview=%s", msg_id, user_jid,
+        record.preview ~= "" and record.preview or "<empty>");
 
     local reply = st.reply(stanza):tag("schedule", { xmlns = XMLNS, id = msg_id }):up();
     origin.send(reply);

@@ -37,10 +37,11 @@ import java.util.concurrent.Executors;
  *
  * <p>Schedules messages for server-side delivery by embedding a fully generated (and possibly
  * encrypted) {@code <message/>} stanza into a {@code <schedule/>} IQ addressed to the account's
- * bare JID. The message is never written to the socket directly. Once the server confirms it,
- * a copy is kept in the sender's conversation history and the full plaintext plus encryption
- * setting are cached locally, so the list dialog can offer editing and show more than
- * "[Encrypted OMEMO]".
+ * bare JID. The message is never written to the socket directly and is not added to the local
+ * history at scheduling time: the server delivers it later through the sender's outgoing
+ * pipeline, so the copy appears in the sender's history via MAM/Carbons only after actual
+ * delivery. The full plaintext plus encryption setting are cached locally, so the list dialog
+ * can offer editing and show more than "[Encrypted OMEMO]".
  */
 public class ScheduledMessageManager extends AbstractManager {
 
@@ -337,7 +338,6 @@ public class ScheduledMessageManager extends AbstractManager {
                                         "server did not return a schedule id");
                             }
                             rememberServerId(message, serverId);
-                            saveToLocalHistory(message, serverId, deliverAtUnixSec);
                             return serverId;
                         },
                         MoreExecutors.directExecutor());
@@ -428,32 +428,7 @@ public class ScheduledMessageManager extends AbstractManager {
                 .apply();
     }
 
-    /**
-     * Keeps a copy of the successfully scheduled message in the sender's conversation history.
-     *
-     * <p>{@code STATUS_SEND} is deliberate: {@code STATUS_WAITING} would be re-sent directly on
-     * reconnect and {@code STATUS_UNSEND} is promoted to waiting when a conversation is restored,
-     * either of which would deliver the message a second time behind the server's back.
-     */
-    private void saveToLocalHistory(
-            final Message message, final String serverId, final long deliverAtUnixSec) {
-        if (!(message.getConversation() instanceof Conversation conversation)) {
-            return;
-        }
-        message.setTime(deliverAtUnixSec * 1000L);
-        message.setStatus(Message.STATUS_SEND);
-        conversation.add(message);
-        getDatabase().createMessage(message);
-        context.updateConversationUi();
-        Log.d(
-                Config.LOGTAG,
-                getAccount().getJid().asBareJid()
-                        + ": saved scheduled message "
-                        + serverId
-                        + " to conversation history");
-    }
-
-    /** Drops the local history copy created by {@link #saveToLocalHistory}, if present. */
+    /** Drops the local history copy of the scheduled message, if present (legacy cleanup). */
     private void removeLocalCopy(final String serverId) {
         for (final Conversation conversation : context.getConversations()) {
             final Message local = conversation.findMessageWithUuid(serverId);
