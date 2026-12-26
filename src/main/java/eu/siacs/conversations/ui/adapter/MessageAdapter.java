@@ -1902,8 +1902,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             final Conversation sourceConversation =
                     activity.xmppConnectionService.find(account, jid.asBareJid());
             if (sourceConversation != null) {
-                final String name = sourceConversation.getName();
-                if (name != null && !name.isEmpty()) return name;
+                final CharSequence rawName = sourceConversation.getName();
+                if (rawName != null && rawName.length() > 0) return rawName.toString();
             }
             final Contact contact = account.getRoster().getContact(jid.asBareJid());
             if (contact != null) {
