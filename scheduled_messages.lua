@@ -22,7 +22,10 @@ local MAX_HORIZON = 365 * 24 * 3600; -- не дальше чем на год в�
 local MAX_MESSAGES_PER_USER = 100;   -- максимум отложенных на пользователя
 local MAX_STANZA_SIZE = 256 * 1024;  -- максимум размера сохраняемой станзы
 
-local store = module:open_store("scheduled_messages", "map");
+-- keyval-стор: одно значение на пользователя — таблица { [msg_id] = record }.
+-- Режим "map" не используется: на бэкенде internal пакетный store:get(username)
+-- возвращает nil, из-за чего список и лимит всегда видели 0 записей.
+local store = module:open_store("scheduled_messages");
 local timers = {}; -- timers[user_bare_jid][msg_id] = timer_handle
 
 -- Анонсируем фичу в Service Discovery (disco#info)
@@ -63,7 +66,8 @@ local function deliver_message(user_jid, msg_id)
 
     cancel_timer(user_jid, msg_id);
 
-    local item = store:get(username, msg_id);
+    local items = store:get(username) or {};
+    local item = items[msg_id];
     if not item or not item.stanza then
         return;
     end
@@ -72,15 +76,15 @@ local function deliver_message(user_jid, msg_id)
     local parsed, err = xml.parse(item.stanza);
     if not parsed then
         module:log("error", "Failed to parse stored scheduled message %s for %s: %s", msg_id, user_jid, tostring(err));
-        store:set(username, msg_id, nil); -- битую запись не оставляем
+        items[msg_id] = nil; -- битую запись не оставляем
+        store:set(username, next(items) and items or nil);
         return;
     end
 
-    -- Удаляем из хранилища до отправки, чтобы избежать дублей при сбое.
-    -- NOTE: проверьте на вашем бэкенде (internal/sql), что set(key, nil)
-    -- действительно удаляет ключ, а не оставляет пустую запись пользователя:
-    -- иначе store:users() ниже будет со временем замедляться
-    store:set(username, msg_id, nil);
+    -- Удаляем из хранилища до отправки, чтобы избежать дублей при сбое;
+    -- пустая таблица удаляет ключ целиком (keyval-стор)
+    items[msg_id] = nil;
+    store:set(username, next(items) and items or nil);
 
     -- xml.parse уже возвращает станзу, preserialize/deserialize не нужен
     local out_stanza = parsed;
@@ -179,12 +183,12 @@ module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
         return true;
     end
 
+    -- Читаем единую таблицу пользователя один раз (keyval: значение — таблица)
+    local items = store:get(username) or {};
+
     -- Лимит количества отложенных сообщений на пользователя
-    local all_items = store:get(username);
     local count = 0;
-    if all_items then
-        for _ in pairs(all_items) do count = count + 1; end
-    end
+    for _ in pairs(items) do count = count + 1; end
     if count >= MAX_MESSAGES_PER_USER then
         origin.send(st.error_reply(stanza, "wait", "resource-constraint", "Too many scheduled messages"));
         return true;
@@ -197,7 +201,7 @@ module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
     end
 
     -- Не даём клиентскому id молча перезаписать существующую отложенную отправку
-    if store:get(username, msg_id) then
+    if items[msg_id] then
         origin.send(st.error_reply(stanza, "cancel", "conflict"));
         return true;
     end
@@ -222,7 +226,8 @@ module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
         stanza = stanza_str,
     };
 
-    local ok, err = store:set(username, msg_id, record);
+    items[msg_id] = record;
+    local ok, err = store:set(username, next(items) and items or nil);
     if not ok then
         module:log("error", "Failed to save scheduled message for %s: %s", user_jid, tostring(err));
         origin.send(st.error_reply(stanza, "wait", "internal-server-error"));
@@ -249,14 +254,16 @@ module:hook("iq-set/bare/" .. XMLNS .. ":cancel", function(event)
         return true;
     end
 
-    local existing = store:get(username, msg_id);
+    local items = store:get(username) or {};
+    local existing = items[msg_id];
     if not existing then
         origin.send(st.error_reply(stanza, "cancel", "item-not-found"));
         return true;
     end
 
     cancel_timer(user_jid, msg_id);
-    store:set(username, msg_id, nil);
+    items[msg_id] = nil;
+    store:set(username, next(items) and items or nil);
 
     origin.send(st.reply(stanza));
     return true;
@@ -275,44 +282,42 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
     -- отправлять клиенту нужно именно iq, поэтому держим их отдельно
     local reply = st.reply(stanza);
     local query = reply:tag("query", { xmlns = XMLNS });
-    local all_items = store:get(username);
+    local stored_items = store:get(username);
+    local items = stored_items or {};
 
     local raw_count = 0;
     local kept = 0;
     local skipped = 0;
-    if all_items then
-        -- Сортируем по времени доставки (ближайшие сверху)
-        local sorted = {};
-        for id, item in pairs(all_items) do
-            raw_count = raw_count + 1;
-            if type(item) == "table" and item.to and item.deliver_at then
-                if not filter_jid or item.to == filter_jid then
-                    table.insert(sorted, item);
-                    kept = kept + 1;
-                end
-            else
-                skipped = skipped + 1;
-                module:log("warn", "Scheduled message %s for %s has unexpected shape (%s), skipping",
-                    tostring(id), username, type(item));
+    -- Сортируем по времени доставки (ближайшие сверху)
+    local sorted = {};
+    for id, item in pairs(items) do
+        raw_count = raw_count + 1;
+        if type(item) == "table" and item.to and item.deliver_at then
+            if not filter_jid or item.to == filter_jid then
+                table.insert(sorted, item);
+                kept = kept + 1;
             end
-        end
-        table.sort(sorted, function(a, b) return a.deliver_at < b.deliver_at; end);
-
-        for _, item in ipairs(sorted) do
-            query:tag("item", {
-                id = item.id,
-                to = item.to,
-                deliver_at = tostring(item.deliver_at),
-                preview = item.preview or "",
-            }):up();
+        else
+            skipped = skipped + 1;
+            module:log("warn", "Scheduled message %s for %s has unexpected shape (%s), skipping",
+                tostring(id), username, type(item));
         end
     end
+    table.sort(sorted, function(a, b) return a.deliver_at < b.deliver_at; end);
 
-    -- Диагностика: если raw_count == 0 при непустом хранилище, проблема в пакетном
-    -- store:get(username) на вашем бэкенде (точечные get/set при этом работают —
-    -- их успешность доказывает сама доставка сообщений по таймеру)
-    module:log("info", "Scheduled list query for %s: bulk_get=%s raw=%d kept=%d skipped=%d",
-        username, tostring(all_items ~= nil), raw_count, kept, skipped);
+    for _, item in ipairs(sorted) do
+        query:tag("item", {
+            id = item.id,
+            to = item.to,
+            deliver_at = tostring(item.deliver_at),
+            preview = item.preview or "",
+        }):up();
+    end
+
+    -- Диагностика: store_get=false при непустой очереди означал бы проблему
+    -- чтения единой таблицы пользователя на бэкенде
+    module:log("info", "Scheduled list query for %s: store_get=%s raw=%d kept=%d skipped=%d",
+        username, tostring(stored_items ~= nil), raw_count, kept, skipped);
 
     origin.send(reply);
     return true;
@@ -329,9 +334,9 @@ function module.load()
     for username in store:users() do
         local user_jid = username .. "@" .. module.host;
         local items = store:get(username);
-        -- Пустые/битые записи пропускаем дёшево, но сам факт их наличия
-        -- означает, что бэкенд не удаляет пользователя при опустении map —
-        -- см. NOTE у store:set(...) в deliver_message
+        -- Пустые/битые записи пропускаем дёшево; при опустении очереди ключ
+        -- удаляется целиком (см. store:set(...) в deliver_message), так что
+        -- store:users() не копит пустых пользователей
         if items then
             for msg_id, item in pairs(items) do
                 if type(item) == "table" and item.deliver_at then
