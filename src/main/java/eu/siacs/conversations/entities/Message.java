@@ -18,6 +18,8 @@ import android.util.Log;
 import android.util.Pair;
 import android.view.View;
 
+import androidx.annotation.Nullable;
+
 import com.cheogram.android.BobTransfer;
 import com.cheogram.android.GetThumbnailForCid;
 import com.cheogram.android.InlineImageSpan;
@@ -143,6 +145,8 @@ public class Message extends AbstractEntity
     public static final String DELETED = "deleted";
     public static final String OCCUPANT_ID = "occupantId";
     public static final String REACTIONS = "reactions";
+    public static final String FORWARD_FROM_JID = "forward_from_jid";
+    public static final String FORWARD_MESSAGE_UUID = "forward_message_uuid";
     public static final String ME_COMMAND = "/me ";
 
     public static final String ERROR_MESSAGE_CANCELLED = "eu.siacs.conversations.cancelled";
@@ -168,6 +172,8 @@ public class Message extends AbstractEntity
     protected List<Element> payloads = new ArrayList<>();
     protected List<Edit> edits = new ArrayList<>();
     protected String relativeFilePath;
+    protected String forwardFromJid;
+    protected String forwardMessageUuid;
     protected boolean read = true;
     protected boolean notificationDismissed = false;
     protected String remoteMsgId = null;
@@ -371,6 +377,10 @@ public class Message extends AbstractEntity
         final var legacyOccupant = cursor.getString(cursor.getColumnIndex("occupant_id"));
         if (legacyOccupant != null) m.setOccupantId(legacyOccupant);
         if (cursor.getInt(cursor.getColumnIndex("notificationDismissed")) > 0) m.markNotificationDismissed();
+        final int forwardFromJidIdx = cursor.getColumnIndex(FORWARD_FROM_JID);
+        if (forwardFromJidIdx >= 0) m.setForwardFromJid(cursor.getString(forwardFromJidIdx));
+        final int forwardMessageUuidIdx = cursor.getColumnIndex(FORWARD_MESSAGE_UUID);
+        if (forwardMessageUuidIdx >= 0) m.setForwardMessageUuid(cursor.getString(forwardMessageUuidIdx));
         return m;
     }
 
@@ -418,6 +428,8 @@ public class Message extends AbstractEntity
         values.put("occupant_id", occupantId);
         values.put("timeReceived", timeReceived);
         values.put("notificationDismissed", notificationDismissed ? 1 : 0);
+        values.put(FORWARD_FROM_JID, forwardFromJid);
+        values.put(FORWARD_MESSAGE_UUID, forwardMessageUuid);
         return values;
     }
 
@@ -1556,6 +1568,24 @@ public class Message extends AbstractEntity
 
     public boolean isTypeText() {
         return type == TYPE_TEXT || type == TYPE_PRIVATE;
+    }
+
+    @Nullable
+    public String getForwardFromJid() {
+        return forwardFromJid;
+    }
+
+    public void setForwardFromJid(@Nullable final String forwardFromJid) {
+        this.forwardFromJid = forwardFromJid;
+    }
+
+    @Nullable
+    public String getForwardMessageUuid() {
+        return forwardMessageUuid;
+    }
+
+    public void setForwardMessageUuid(@Nullable final String forwardMessageUuid) {
+        this.forwardMessageUuid = forwardMessageUuid;
     }
 
     public boolean hasFileOnRemoteHost() {

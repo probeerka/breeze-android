@@ -2102,7 +2102,9 @@ public class ConversationFragment extends XmppFragment
             final MenuItem deleteFile = menu.findItem(R.id.delete_file);
             final MenuItem moderateMessage = menu.findItem(R.id.moderation);
             final MenuItem showErrorMessage = menu.findItem(R.id.show_error_message);
+            final MenuItem saveToSaved = menu.findItem(R.id.action_save_to_saved);
             onlyThisThread.setVisible(!conversation.getLockThread() && m.getThread() != null);
+            saveToSaved.setVisible(!deleted);
             final boolean unInitiatedButKnownSize = MessageUtils.unInitiatedButKnownSize(m);
             final boolean showError =
                     m.getStatus() == Message.STATUS_SEND_FAILED
@@ -2391,6 +2393,9 @@ public class ConversationFragment extends XmppFragment
                 return true;
             case R.id.action_add_reaction:
                 addReaction(selectedMessage);
+                return true;
+            case R.id.action_save_to_saved:
+                saveToSavedMessages(selectedMessage);
                 return true;
             default:
                 return onOptionsItemSelected(item);
@@ -3596,6 +3601,106 @@ public class ConversationFragment extends XmppFragment
         requireConversationsActivity().onConversationsListItemUpdated();
         refresh();
         conversation.getAccount().getPgpDecryptionService().decrypt(message, false);
+    }
+
+    private void saveToSavedMessages(final Message source) {
+        final Conversation current = this.conversation;
+        if (current == null || source == null) {
+            return;
+        }
+        final Account account = current.getAccount();
+        final Conversation savedConv =
+                requireXmppActivity()
+                        .xmppConnectionService
+                        .findOrCreateConversation(
+                                account, account.getJid().asBareJid(), false, true);
+        if (savedConv == null) {
+            return;
+        }
+        final String fromJid = current.getAddress().asBareJid().toString();
+        if (source.isFileOrImage()) {
+            saveFileToSavedMessages(savedConv, source, fromJid);
+        } else {
+            final String body =
+                    source.isGeoUri() ? source.getRawBody() : source.getQuoteableBody();
+            if (body == null || body.isEmpty()) {
+                return;
+            }
+            final Message message = new Message(savedConv, body, savedConv.getNextEncryption());
+            Message.configurePrivateMessage(message);
+            message.setForwardFromJid(fromJid);
+            message.setForwardMessageUuid(source.getUuid());
+            new Thread(
+                            () ->
+                                    requireXmppActivity()
+                                            .xmppConnectionService
+                                            .sendMessage(message))
+                    .start();
+        }
+        this.selectedMessage = null;
+        Toast.makeText(requireContext(), R.string.saved_to_saved_messages, Toast.LENGTH_SHORT)
+                .show();
+    }
+
+    private void saveFileToSavedMessages(
+            final Conversation savedConv, final Message source, final String fromJid) {
+        final DownloadableFile file =
+                requireXmppActivity().xmppConnectionService.getFileBackend().getFile(source);
+        if (!file.exists() && !source.hasFileOnRemoteHost()) {
+            Toast.makeText(requireContext(), R.string.file_deleted, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Uri uri;
+        try {
+            final var fileParams = source.getFileParams();
+            final String name = fileParams == null ? null : fileParams.getName();
+            final String displayName = name == null ? file.getName() : name;
+            uri = FileBackend.getUriForFile(requireContext(), file, displayName);
+        } catch (final SecurityException e) {
+            Toast.makeText(
+                            requireContext(),
+                            getString(R.string.no_permission_to_access_x, file.getAbsolutePath()),
+                            Toast.LENGTH_SHORT)
+                    .show();
+            return;
+        }
+        requireXmppActivity()
+                .xmppConnectionService
+                .attachFileToConversation(
+                        savedConv, uri, source.getMimeType(), null, fromJid, source.getUuid());
+    }
+
+    public void openForwardSource(final String forwardFromJid, final String forwardMessageUuid) {
+        if (forwardFromJid == null) {
+            return;
+        }
+        final Conversation current = this.conversation;
+        if (current == null) {
+            return;
+        }
+        final Jid jid;
+        try {
+            jid = Jid.of(forwardFromJid).asBareJid();
+        } catch (final IllegalArgumentException e) {
+            return;
+        }
+        final Account account = current.getAccount();
+        Conversation sourceConv = requireXmppActivity().xmppConnectionService.find(account, jid);
+        if (sourceConv == null) {
+            final boolean muc = !jid.getDomain().equals(account.getJid().getDomain());
+            sourceConv =
+                    requireXmppActivity()
+                            .xmppConnectionService
+                            .findOrCreateConversation(account, jid, muc, true);
+        }
+        if (sourceConv == null) {
+            return;
+        }
+        if (forwardMessageUuid != null) {
+            requireXmppActivity().switchToConversationOnMessage(sourceConv, forwardMessageUuid);
+        } else {
+            requireXmppActivity().switchToConversation(sourceConv);
+        }
     }
 
     public void privateMessageWith(final Jid counterpart) {

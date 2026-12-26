@@ -563,6 +563,16 @@ public class XmppConnectionService extends Service {
 
     public ListenableFuture<Void> attachFileToConversation(
             final Conversation conversation, final Uri uri, final String type, final String subject) {
+        return attachFileToConversation(conversation, uri, type, subject, null, null);
+    }
+
+    public ListenableFuture<Void> attachFileToConversation(
+            final Conversation conversation,
+            final Uri uri,
+            final String type,
+            final String subject,
+            @Nullable final String forwardFromJid,
+            @Nullable final String forwardMessageUuid) {
         final Message message;
         if (conversation.getReplyTo() == null) {
             message = new Message(conversation, "", conversation.getNextEncryption());
@@ -579,6 +589,8 @@ public class XmppConnectionService extends Service {
             message.setCounterpart(conversation.getNextCounterpart());
             message.setType(Message.TYPE_FILE);
         }
+        if (forwardFromJid != null) message.setForwardFromJid(forwardFromJid);
+        if (forwardMessageUuid != null) message.setForwardMessageUuid(forwardMessageUuid);
         final var future = submitAttachToConversation(uri, type, message);
         return Futures.transformAsync(
                 future, v -> encryptIfNeededAndSend(message), MoreExecutors.directExecutor());

@@ -627,6 +627,18 @@ public class DatabaseBackend extends SQLiteOpenHelper {
                  }
             }
 
+            if (cheogramVersion < 16) {
+                db.execSQL(
+                    "ALTER TABLE cheogram." + Message.TABLENAME + " " +
+                    "ADD COLUMN forward_from_jid TEXT"
+                );
+                db.execSQL(
+                    "ALTER TABLE cheogram." + Message.TABLENAME + " " +
+                    "ADD COLUMN forward_message_uuid TEXT"
+                );
+                db.execSQL("PRAGMA cheogram.user_version = 16");
+            }
+
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();

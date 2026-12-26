@@ -740,6 +740,9 @@
     <string name="no_microphone_permission">Предоставить %1$s разрешение на использование микрофона</string>
     <string name="search_messages">Поиск сообщений</string>
     <string name="saved_messages">Избранное</string>
+    <string name="save_to_saved_messages">В избранное</string>
+    <string name="saved_to_saved_messages">Сохранено в Избранное</string>
+    <string name="forwarded_from">Переслано от: %s</string>
     <string name="filter_attachments">Фильтр вложений</string>
     <string name="filter_all">Все сообщения</string>
     <string name="filter_media">Фото и видео</string>

@@ -750,6 +750,9 @@
     <string name="no_microphone_permission">Grant %1$s access to the microphone</string>
     <string name="search_messages">Search messages</string>
     <string name="saved_messages">Saved Messages</string>
+    <string name="save_to_saved_messages">Save to Saved Messages</string>
+    <string name="saved_to_saved_messages">Saved to Saved Messages</string>
+    <string name="forwarded_from">Forwarded from %s</string>
     <string name="filter_attachments">Filter attachments</string>
     <string name="filter_all">All messages</string>
     <string name="filter_media">Photos &amp; Videos</string>

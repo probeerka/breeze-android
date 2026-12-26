@@ -1574,6 +1574,28 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             setTextColor(viewHolder.inReplyTo(), bubbleColor);
         }
 
+        if (!(conversation instanceof Conversation)
+                || !((Conversation) conversation).isSavedMessages()
+                || message.getForwardFromJid() == null) {
+            viewHolder.forwardedFromBox().setVisibility(View.GONE);
+        } else {
+            viewHolder.forwardedFromBox().setVisibility(View.VISIBLE);
+            viewHolder
+                    .forwardedFrom()
+                    .setText(
+                            activity.getString(
+                                    R.string.forwarded_from,
+                                    resolveForwardSourceName(
+                                            account, message.getForwardFromJid())));
+            viewHolder.forwardedFrom().setOnClickListener(v -> {
+                if (mConversationFragment != null) {
+                    mConversationFragment.openForwardSource(
+                            message.getForwardFromJid(), message.getForwardMessageUuid());
+                }
+            });
+            setTextColor(viewHolder.forwardedFrom(), bubbleColor);
+        }
+
         if (appSettings.showLinkPreviews() && !muted) {
             final var descriptions = message.getLinkDescriptions();
             viewHolder.linkDescriptions().setAdapter(new ArrayAdapter<>(activity, 0, descriptions) {
@@ -1874,6 +1896,26 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         new Thread(() -> activity.xmppConnectionService.sendMessage(message)).start();
     }
 
+    private String resolveForwardSourceName(final Account account, final String forwardFromJid) {
+        try {
+            final Jid jid = Jid.of(forwardFromJid);
+            final Conversation sourceConversation =
+                    activity.xmppConnectionService.find(account, jid.asBareJid());
+            if (sourceConversation != null) {
+                final String name = sourceConversation.getName();
+                if (name != null && !name.isEmpty()) return name;
+            }
+            final Contact contact = account.getRoster().getContact(jid.asBareJid());
+            if (contact != null) {
+                final String displayName = contact.getDisplayName();
+                if (displayName != null && !displayName.isEmpty()) return displayName;
+            }
+        } catch (final Exception e) {
+            Log.d(Config.LOGTAG, "unable to resolve forward source name", e);
+        }
+        return forwardFromJid;
+    }
+
     private void removeCustomReaction(final Conversational conversation, final Reaction reaction) {
         if (!(conversation instanceof Conversation)) {
             Toast.makeText(activity, R.string.could_not_add_reaction, Toast.LENGTH_LONG).show();
@@ -2156,6 +2198,10 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
         protected abstract TextView inReplyToQuote();
 
+        protected abstract LinearLayout forwardedFromBox();
+
+        protected abstract TextView forwardedFrom();
+
         protected abstract TextView subject();
     }
 
@@ -2272,6 +2318,16 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         }
 
         @Override
+        protected LinearLayout forwardedFromBox() {
+            return this.binding.messageContent.forwardedFromBox;
+        }
+
+        @Override
+        protected TextView forwardedFrom() {
+            return this.binding.messageContent.forwardedFrom;
+        }
+
+        @Override
         protected TextView subject() {
             return this.binding.messageSubject;
         }
@@ -2384,6 +2440,16 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         @Override
         protected TextView inReplyToQuote() {
             return this.binding.messageContent.inReplyToQuote;
+        }
+
+        @Override
+        protected LinearLayout forwardedFromBox() {
+            return this.binding.messageContent.forwardedFromBox;
+        }
+
+        @Override
+        protected TextView forwardedFrom() {
+            return this.binding.messageContent.forwardedFrom;
         }
 
         @Override
