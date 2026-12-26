@@ -271,23 +271,35 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
     local query_el = stanza:get_child("query", XMLNS);
     local filter_jid = query_el and query_el.attr.jid and jid_bare(query_el.attr.jid);
 
-    local reply = st.reply(stanza):tag("query", { xmlns = XMLNS });
+    -- st.reply():tag() возвращает дочерний элемент (query), а не iq;
+    -- отправлять клиенту нужно именно iq, поэтому держим их отдельно
+    local reply = st.reply(stanza);
+    local query = reply:tag("query", { xmlns = XMLNS });
     local all_items = store:get(username);
 
+    local raw_count = 0;
+    local kept = 0;
+    local skipped = 0;
     if all_items then
         -- Сортируем по времени доставки (ближайшие сверху)
         local sorted = {};
         for id, item in pairs(all_items) do
+            raw_count = raw_count + 1;
             if type(item) == "table" and item.to and item.deliver_at then
                 if not filter_jid or item.to == filter_jid then
                     table.insert(sorted, item);
+                    kept = kept + 1;
                 end
+            else
+                skipped = skipped + 1;
+                module:log("warn", "Scheduled message %s for %s has unexpected shape (%s), skipping",
+                    tostring(id), username, type(item));
             end
         end
         table.sort(sorted, function(a, b) return a.deliver_at < b.deliver_at; end);
 
         for _, item in ipairs(sorted) do
-            reply:tag("item", {
+            query:tag("item", {
                 id = item.id,
                 to = item.to,
                 deliver_at = tostring(item.deliver_at),
@@ -295,6 +307,12 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
             }):up();
         end
     end
+
+    -- Диагностика: если raw_count == 0 при непустом хранилище, проблема в пакетном
+    -- store:get(username) на вашем бэкенде (точечные get/set при этом работают —
+    -- их успешность доказывает сама доставка сообщений по таймеру)
+    module:log("info", "Scheduled list query for %s: bulk_get=%s raw=%d kept=%d skipped=%d",
+        username, tostring(all_items ~= nil), raw_count, kept, skipped);
 
     origin.send(reply);
     return true;
