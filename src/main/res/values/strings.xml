@@ -1152,4 +1152,7 @@
     <string name="strong_transport_security">Strong transport security</string>
     <string name="require_tls_v1_3">Require Transport Layer Security (TLS) Protocol Version 1.3 for all connections</string>
     <string name="empty_conversations_list_hint">Once you start a new conversation, you’ll see it listed here</string>
+    <string name="account_status_indicator_description">Account connection status</string>
+    <string name="account_status_dialog_title">Account status</string>
+    <string name="reconnect_all_accounts">Reconnect all</string>
 </resources>

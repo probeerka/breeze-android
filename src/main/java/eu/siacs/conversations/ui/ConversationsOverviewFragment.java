@@ -34,8 +34,11 @@ import static androidx.recyclerview.widget.ItemTouchHelper.RIGHT;
 
 import android.content.Intent;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.ContextMenu;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -290,6 +293,12 @@ public class ConversationsOverviewFragment extends XmppFragment {
     public void onPause() {
         pendingActionHelper.execute();
         super.onPause();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        updateAccountStatusIndicators();
     }
 
     @Override
@@ -549,6 +558,125 @@ public class ConversationsOverviewFragment extends XmppFragment {
                 setScrollPosition(scrollState);
             }
         }
+        updateAccountStatusIndicators();
+    }
+
+    /**
+     * Renders a compact row of colored status dots (one per enabled account) inside the toolbar's
+     * {@code account_status_container}. Tapping the container shows a dialog listing every enabled
+     * account with its status and a "reconnect all" action.
+     */
+    private void updateAccountStatusIndicators() {
+        final FragmentActivity activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        final ViewGroup container = activity.findViewById(R.id.account_status_container);
+        if (container == null) {
+            return;
+        }
+        container.removeAllViews();
+        final XmppConnectionService service = getXmppConnectionService();
+        if (service == null) {
+            return;
+        }
+        final int size = dpToPx(8);
+        final int margin = dpToPx(4);
+        final int stroke = dpToPx(1);
+        final int strokeColor = resolveStrokeColor();
+        for (final Account account : service.getAccounts()) {
+            if (!account.isEnabled()) {
+                continue;
+            }
+            final View dot = new View(activity);
+            final GradientDrawable drawable = new GradientDrawable();
+            drawable.setShape(GradientDrawable.OVAL);
+            drawable.setColor(statusColor(account.getStatus()));
+            drawable.setStroke(stroke, strokeColor);
+            drawable.setSize(size, size);
+            dot.setBackground(drawable);
+            final ViewGroup.MarginLayoutParams lp =
+                    new ViewGroup.MarginLayoutParams(size, size);
+            lp.setMargins(margin, 0, margin, 0);
+            container.addView(dot, lp);
+        }
+        container.setOnClickListener(v -> showAccountStatusDialog());
+    }
+
+    private int statusColor(final Account.State state) {
+        if (state == Account.State.ONLINE) {
+            return Color.parseColor("#4CAF50"); // green
+        }
+        if (state == Account.State.OFFLINE
+                || state == Account.State.NO_INTERNET
+                || state == Account.State.UNAUTHORIZED
+                || state.isError()) {
+            return Color.parseColor("#F44336"); // red
+        }
+        // transitional / in-progress states (e.g. CONNECTING)
+        return Color.parseColor("#FF9800"); // orange
+    }
+
+    /**
+     * Resolves a thin outline color that contrasts with the toolbar background on both light and
+     * dark themes, falling back to a semi-transparent black.
+     */
+    private int resolveStrokeColor() {
+        final FragmentActivity activity = getActivity();
+        if (activity != null) {
+            final TypedValue value = new TypedValue();
+            if (activity
+                            .getTheme()
+                            .resolveAttribute(
+                                    com.google.android.material.R.attr.colorOnSurface,
+                                    value,
+                                    true)
+                    && value.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                    && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                return value.data;
+            }
+        }
+        return Color.argb(0x66, 0x00, 0x00, 0x00);
+    }
+
+    private int dpToPx(final int dp) {
+        return Math.round(getResources().getDisplayMetrics().density * dp);
+    }
+
+    private void showAccountStatusDialog() {
+        final FragmentActivity activity = getActivity();
+        final XmppConnectionService service = getXmppConnectionService();
+        if (activity == null || service == null) {
+            return;
+        }
+        final List<Account> enabled = new ArrayList<>();
+        for (final Account account : service.getAccounts()) {
+            if (account.isEnabled()) {
+                enabled.add(account);
+            }
+        }
+        if (enabled.isEmpty()) {
+            return;
+        }
+        final String[] lines = new String[enabled.size()];
+        for (int i = 0; i < enabled.size(); i++) {
+            final Account account = enabled.get(i);
+            final String jid = account.getJid().asBareJid().toString();
+            final String status = activity.getString(account.getStatus().getReadableId());
+            lines[i] = jid + " — " + status;
+        }
+        new MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.account_status_dialog_title)
+                .setItems(lines, null)
+                .setPositiveButton(
+                        R.string.reconnect_all_accounts,
+                        (dialog, which) -> {
+                            for (final Account account : enabled) {
+                                service.reconnectAccount(account, true, false);
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private void toggleHintVisibility() {

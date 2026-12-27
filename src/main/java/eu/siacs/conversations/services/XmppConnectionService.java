@@ -27,12 +27,15 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.Messenger;
 import android.os.PowerManager;
 import android.os.PowerManager.WakeLock;
@@ -360,6 +363,13 @@ public class XmppConnectionService extends Service {
     }
 
     private boolean destroyed = false;
+
+    // Tracks the handle of the currently active default network so we can detect
+    // real switches (e.g. Wi-Fi <-> cellular) and force a fast reconnect.
+    private final AtomicLong lastActiveNetworkHandle = new AtomicLong(0);
+    private final Handler networkChangeHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingNetworkReconnect;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     private int unreadCount = -1;
 
@@ -1578,6 +1588,116 @@ public class XmppConnectionService extends Service {
                         }
                     }
                 });
+        registerNetworkChangeCallback();
+    }
+
+    /**
+     * Registers a {@link ConnectivityManager.NetworkCallback} that detects when the active default
+     * network really changes (e.g. Wi-Fi <-> cellular) and forces a fast reconnect of all enabled
+     * accounts so XEP-0198 Stream Management resumption can kick in.
+     */
+    private void registerNetworkChangeCallback() {
+        final ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) {
+            return;
+        }
+        // Seed the handle with the current active network so we don't reconnect spuriously on start.
+        final Network active = cm.getActiveNetwork();
+        if (active != null) {
+            lastActiveNetworkHandle.set(active.getNetworkHandle());
+        }
+        if (networkCallback == null) {
+            networkCallback =
+                    new ConnectivityManager.NetworkCallback() {
+                        @Override
+                        public void onAvailable(@NonNull Network network) {
+                            handlePotentialActiveNetworkChange();
+                        }
+
+                        @Override
+                        public void onCapabilitiesChanged(
+                                @NonNull Network network, @NonNull NetworkCapabilities capabilities) {
+                            handlePotentialActiveNetworkChange();
+                        }
+
+                        @Override
+                        public void onLost(@NonNull Network network) {
+                            // Deliberately do nothing here: if the network is gone with no replacement,
+                            // reconnecting would just spin. The periodic ping and the next onAvailable
+                            // of a replacement network handle recovery.
+                        }
+                    };
+        }
+        try {
+            cm.registerNetworkCallback(
+                    new NetworkRequest.Builder()
+                            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            .build(),
+                    networkCallback);
+        } catch (final SecurityException e) {
+            Log.e(Config.LOGTAG, "unable to register network change callback", e);
+        }
+    }
+
+    private void unregisterNetworkChangeCallback() {
+        final ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm != null && networkCallback != null) {
+            try {
+                cm.unregisterNetworkCallback(networkCallback);
+            } catch (final RuntimeException e) {
+                // ignored
+            }
+        }
+        networkCallback = null;
+        if (pendingNetworkReconnect != null) {
+            networkChangeHandler.removeCallbacks(pendingNetworkReconnect);
+            pendingNetworkReconnect = null;
+        }
+    }
+
+    /**
+     * Checks the true active default network and, if it changed since the last observation,
+     * schedules a debounced forced reconnect of all enabled accounts.
+     */
+    private void handlePotentialActiveNetworkChange() {
+        final ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) {
+            return;
+        }
+        final Network active = cm.getActiveNetwork();
+        if (active == null) {
+            return;
+        }
+        final long handle = active.getNetworkHandle();
+        if (handle == lastActiveNetworkHandle.get()) {
+            return;
+        }
+        scheduleNetworkChangeReconnect(handle);
+    }
+
+    private void scheduleNetworkChangeReconnect(final long newHandle) {
+        if (pendingNetworkReconnect != null) {
+            networkChangeHandler.removeCallbacks(pendingNetworkReconnect);
+        }
+        pendingNetworkReconnect =
+                () -> {
+                    pendingNetworkReconnect = null;
+                    lastActiveNetworkHandle.set(newHandle);
+                    reconnectAllAccountsOnNetworkChange();
+                };
+        networkChangeHandler.postDelayed(pendingNetworkReconnect, 1200);
+    }
+
+    private void reconnectAllAccountsOnNetworkChange() {
+        final List<Account> accounts = this.accounts;
+        if (accounts == null) {
+            return;
+        }
+        for (final Account account : accounts) {
+            if (account.isEnabled()) {
+                reconnectAccount(account, true, false);
+            }
+        }
     }
 
     private void checkForDeletedFiles() {
@@ -1656,6 +1776,7 @@ public class XmppConnectionService extends Service {
         destroyed = false;
         fileObserver.stopWatching();
         internalPingExecutor.shutdown();
+        unregisterNetworkChangeCallback();
         super.onDestroy();
     }
 
