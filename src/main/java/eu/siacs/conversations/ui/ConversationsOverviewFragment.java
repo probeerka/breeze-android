@@ -580,8 +580,8 @@ public class ConversationsOverviewFragment extends XmppFragment {
         if (service == null) {
             return;
         }
-        final int size = dpToPx(8);
-        final int margin = dpToPx(4);
+        final int size = dpToPx(14);
+        final int margin = dpToPx(3);
         final int stroke = dpToPx(1);
         final int strokeColor = resolveStrokeColor();
         for (final Account account : service.getAccounts()) {
@@ -590,7 +590,8 @@ public class ConversationsOverviewFragment extends XmppFragment {
             }
             final View dot = new View(activity);
             final GradientDrawable drawable = new GradientDrawable();
-            drawable.setShape(GradientDrawable.OVAL);
+            drawable.setShape(GradientDrawable.RECTANGLE);
+            drawable.setCornerRadius(dpToPx(2));
             drawable.setColor(statusColor(account.getStatus()));
             drawable.setStroke(stroke, strokeColor);
             drawable.setSize(size, size);

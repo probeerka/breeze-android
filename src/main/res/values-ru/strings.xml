@@ -1192,7 +1192,7 @@
     <string name="empty_conversations_list_hint">После начала новой беседы она появится в этом списке</string>
     <string name="server_info_moderated_message_retraction">XEP-0425: удаление сообщения модератором</string>
     <string name="server_info_occupant_id">XEP-0421: идентификаторы участников</string>
-    <string name="account_status_indicator_description">Статус подключения к аккаунту</string>
+    <string name="account_status_indicator_description">Статус подключения к серверам</string>
     <string name="account_status_dialog_title">Статус подключений</string>
     <string name="reconnect_all_accounts">Переподключить все</string>
 </resources>
