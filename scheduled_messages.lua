@@ -38,6 +38,13 @@ local timers = {}; -- timers[user_bare_jid][msg_id] = timer_handle
 module:add_feature(XMLNS);
 module:add_feature(XMLNS_LEGACY);
 
+-- Дополнительно анонсируем фичи в disco#info аккаунта (bare JID): Prosody
+-- вызывает account-disco-info при ответах на запросы к пользовательским адресам
+module:hook("account-disco-info", function(event)
+    event.reply:tag("feature", { var = XMLNS }):up();
+    event.reply:tag("feature", { var = XMLNS_LEGACY }):up();
+end);
+
 module:log("info", "Loaded mod_scheduled_messages v%s (%s)", MODULE_VERSION, XMLNS);
 
 local function extract_preview(msg_stanza)

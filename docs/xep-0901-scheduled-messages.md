@@ -17,7 +17,10 @@ The queue is per-user (bare JID). A user may only manage their own queue.
 
 ## 2. Discovery
 
-A server supporting the extension advertises the feature in `disco#info`:
+A server supporting the extension publishes both features (`urn:custom:scheduled:1`
+and the legacy `urn:custom:scheduled`) in **two** places:
+
+1. In the `disco#info` response of the **host/vhost** (`module:add_feature`):
 
 ```xml
 <iq type='result' to='user@example.com/cpu' id='disco1'>
@@ -30,8 +33,23 @@ A server supporting the extension advertises the feature in `disco#info`:
 </iq>
 ```
 
+2. In the `disco#info` response of the user's **bare JID**: Prosody fires
+   `account-disco-info` when answering disco#info requests addressed to user
+   accounts, so the module adds both features there as well:
+
+```xml
+<iq type='result' to='user@example.com' id='disco2'>
+  <query xmlns='http://jabber.org/protocol/disco#info'>
+    <feature var='urn:custom:scheduled:1'/>
+    <feature var='urn:custom:scheduled'/>
+  </query>
+</iq>
+```
+
 Clients MUST treat the absence of `urn:custom:scheduled:1` as "scheduling not
-supported" and hide scheduling UI.
+supported" and hide scheduling UI. Cheogram checks the account (bare JID)
+disco#info cache first and falls back to the domain (host) cache, so the status
+is detected correctly regardless of which entity advertises the feature.
 
 ## 3. Stanzas
 

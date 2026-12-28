@@ -71,12 +71,12 @@ public class ScheduledMessageManager extends AbstractManager {
 
     public boolean hasFeature() {
         final var discoManager = getManager(DiscoManager.class);
-        // The server module may advertise the feature for the account or for the whole vhost
+        // The server module may advertise the feature for the account (via its
+        // account-disco-info hook) or for the whole vhost; check both caches
         if (discoManager.hasAccountFeature(FEATURE)) {
             return true;
         }
-        final var domainInfo = discoManager.get(getAccount().getDomain());
-        return domainInfo != null && domainInfo.hasFeature(FEATURE);
+        return discoManager.hasServerFeature(FEATURE);
     }
 
     public enum ErrorType {
