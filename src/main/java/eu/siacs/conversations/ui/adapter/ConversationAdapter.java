@@ -59,7 +59,9 @@ public class ConversationAdapter
         if (conversation == null) {
             return;
         }
-        CharSequence name = conversation.getName();
+        CharSequence name = conversation.isSavedMessages()
+                ? activity.getString(R.string.saved_messages)
+                : conversation.getName();
         if (name instanceof Jid) {
             viewHolder.binding.conversationName.setText(
                     IrregularUnicodeDetector.style(activity, (Jid) name));

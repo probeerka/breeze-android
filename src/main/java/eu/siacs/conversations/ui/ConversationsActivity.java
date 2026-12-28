@@ -1215,7 +1215,7 @@ public class ConversationsActivity extends XmppActivity
         displayToast(getString(resId, jid.asBareJid().toString()));
     }
 
-    private void openConversation(@Nullable final Conversation conversation, final Bundle extras) {
+    public void openConversation(@Nullable final Conversation conversation, final Bundle extras) {
         final var fragmentManager = getSupportFragmentManager();
         executePendingTransactions(fragmentManager);
         final boolean mainNeedsRefresh;
@@ -1520,8 +1520,12 @@ public class ConversationsActivity extends XmppActivity
 
     private void setTitleAndSubtitle(
             final ActionBar actionBar, final Conversation conversation, final boolean clickable) {
-        actionBar.setTitle(conversation.getName());
-        if (conversation.getMode() == Conversational.MODE_SINGLE && this.mShowLastUserInteraction) {
+        final boolean savedMessages = conversation.isSavedMessages();
+        actionBar.setTitle(
+                savedMessages ? getString(R.string.saved_messages) : conversation.getName());
+        if (savedMessages) {
+            actionBar.setSubtitle(null);
+        } else if (conversation.getMode() == Conversational.MODE_SINGLE && this.mShowLastUserInteraction) {
             final var contact = conversation.getContact();
             actionBar.setSubtitle(
                     UIHelper.lastUserInteraction(this, contact.getLastUserInteraction()));

@@ -594,6 +594,16 @@ public class XmppConnectionService extends Service {
 
     public ListenableFuture<Void> attachFileToConversation(
             final Conversation conversation, final Uri uri, final String type, final String subject) {
+        return attachFileToConversation(conversation, uri, type, subject, null, null);
+    }
+
+    public ListenableFuture<Void> attachFileToConversation(
+            final Conversation conversation,
+            final Uri uri,
+            final String type,
+            final String subject,
+            @Nullable final String forwardFromJid,
+            @Nullable final String forwardMessageUuid) {
         final Message message;
         if (conversation.getReplyTo() == null) {
             message = new Message(conversation, "", conversation.getNextEncryption());
@@ -611,6 +621,8 @@ public class XmppConnectionService extends Service {
             message.setType(Message.TYPE_FILE);
         }
         applySendOnceVibrate(conversation, message);
+        if (forwardFromJid != null) message.setForwardFromJid(forwardFromJid);
+        if (forwardMessageUuid != null) message.setForwardMessageUuid(forwardMessageUuid);
         final var future = submitAttachToConversation(uri, type, message);
         return Futures.transformAsync(
                 future, v -> encryptIfNeededAndSend(message), MoreExecutors.directExecutor());
@@ -2775,6 +2787,19 @@ public class XmppConnectionService extends Service {
                     }
                 };
         mDatabaseReaderExecutor.execute(runnable);
+    }
+
+    public void loadFilteredMessages(
+            final Conversation conversation,
+            final int filterType,
+            final int limit,
+            final OnFilteredMessagesLoaded callback) {
+        mDatabaseReaderExecutor.execute(
+                () -> {
+                    final List<Message> messages =
+                            databaseBackend.getFilteredMessages(conversation, filterType, limit);
+                    callback.onFilteredMessagesLoaded(messages, conversation);
+                });
     }
 
     public List<Account> getAccounts() {
@@ -5087,6 +5112,10 @@ public class XmppConnectionService extends Service {
         void onMoreMessagesLoaded(int count, Conversation conversation);
 
         void informUser(int r);
+    }
+
+    public interface OnFilteredMessagesLoaded {
+        void onFilteredMessagesLoaded(List<Message> messages, Conversation conversation);
     }
 
     public interface OnAffiliationChanged {

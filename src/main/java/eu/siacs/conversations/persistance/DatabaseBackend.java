@@ -133,6 +133,13 @@ public class DatabaseBackend extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "history";
     private static final int DATABASE_VERSION = 55;
 
+    /** Filter types for {@link #getFilteredMessages(Conversation, int, int)}. */
+    public static final int FILTER_ALL = 0;
+    public static final int FILTER_MEDIA = 1;
+    public static final int FILTER_FILES = 2;
+    public static final int FILTER_AUDIO = 3;
+    public static final int FILTER_LINKS = 4;
+
     private static boolean requiresMessageIndexRebuild = false;
     private static DatabaseBackend instance = null;
     private static final String CREATE_CONTACTS_STATEMENT =
@@ -620,6 +627,18 @@ public class DatabaseBackend extends SQLiteOpenHelper {
                       db.setTransactionSuccessful();
                       return;
                  }
+            }
+
+            if (cheogramVersion < 16) {
+                db.execSQL(
+                    "ALTER TABLE cheogram." + Message.TABLENAME + " " +
+                    "ADD COLUMN forward_from_jid TEXT"
+                );
+                db.execSQL(
+                    "ALTER TABLE cheogram." + Message.TABLENAME + " " +
+                    "ADD COLUMN forward_message_uuid TEXT"
+                );
+                db.execSQL("PRAGMA cheogram.user_version = 16");
             }
 
             db.setTransactionSuccessful();
@@ -1987,6 +2006,118 @@ public class DatabaseBackend extends SQLiteOpenHelper {
         }
         cursor.close();
         return list;
+    }
+
+    /**
+     * Returns messages of {@code conversation} matching the given attachment filter,
+     * sorted from oldest to newest (same order as the regular conversation feed).
+     *
+     * @param filterType one of {@link #FILTER_ALL}, {@link #FILTER_MEDIA},
+     *                   {@link #FILTER_FILES}, {@link #FILTER_AUDIO}, {@link #FILTER_LINKS}
+     * @param limit      maximum number of messages to return
+     */
+    public ArrayList<Message> getFilteredMessages(
+            Conversation conversation, int filterType, int limit) {
+        final ArrayList<Message> list = new ArrayList<>();
+        if (conversation == null || limit <= 0) {
+            return list;
+        }
+        SQLiteDatabase db = this.getReadableDatabase();
+        // Narrow candidates in SQL by message type. MEDIA/FILES/AUDIO are then refined
+        // per message via MIME type, so we over-fetch a little to compensate.
+        String typeConstraint;
+        switch (filterType) {
+            case FILTER_MEDIA:
+            case FILTER_FILES:
+            case FILTER_AUDIO:
+                typeConstraint =
+                        " AND "
+                                + Message.TYPE
+                                + " IN ("
+                                + Message.TYPE_IMAGE
+                                + ", "
+                                + Message.TYPE_FILE
+                                + ")";
+                break;
+            case FILTER_LINKS:
+                typeConstraint =
+                        " AND "
+                                + Message.TYPE
+                                + "="
+                                + Message.TYPE_TEXT
+                                + " AND ("
+                                + Message.BODY
+                                + " LIKE '%http://%' OR "
+                                + Message.BODY
+                                + " LIKE '%https://%')";
+                break;
+            default:
+                typeConstraint = "";
+                break;
+        }
+        final boolean refineByMime =
+                filterType == FILTER_MEDIA
+                        || filterType == FILTER_FILES
+                        || filterType == FILTER_AUDIO;
+        final int sqlLimit = refineByMime ? Math.max(limit * 4, 500) : limit;
+        Cursor cursor =
+                db.rawQuery(
+                        "SELECT * FROM "
+                                + Message.TABLENAME
+                                + " "
+                                + "LEFT JOIN cheogram."
+                                + Message.TABLENAME
+                                + "  USING ("
+                                + Message.UUID
+                                + ")"
+                                + " WHERE "
+                                + Message.CONVERSATION
+                                + "=?"
+                                + typeConstraint
+                                + " ORDER BY "
+                                + Message.TIME_SENT
+                                + " ASC LIMIT "
+                                + sqlLimit,
+                        new String[] {conversation.getUuid()});
+        CursorUtils.upgradeCursorWindowSize(cursor);
+        while (cursor.moveToNext() && list.size() < limit) {
+            try {
+                final Message m = Message.fromCursor(cursor, conversation);
+                if (matchesAttachmentFilter(m, filterType)) {
+                    list.add(m);
+                }
+            } catch (Exception e) {
+                Log.e(Config.LOGTAG, "unable to restore message", e);
+            }
+        }
+        cursor.close();
+        return list;
+    }
+
+    private static boolean matchesAttachmentFilter(Message message, int filterType) {
+        switch (filterType) {
+            case FILTER_MEDIA:
+                if (message.getType() == Message.TYPE_IMAGE) {
+                    return true;
+                }
+                final String mediaMime = message.getMimeType();
+                return mediaMime != null
+                        && (mediaMime.startsWith("image/") || mediaMime.startsWith("video/"));
+            case FILTER_AUDIO:
+                final String audioMime = message.getMimeType();
+                return audioMime != null && audioMime.startsWith("audio/");
+            case FILTER_FILES:
+                if (message.getType() != Message.TYPE_FILE) {
+                    return false;
+                }
+                final String fileMime = message.getMimeType();
+                return fileMime == null
+                        || !(fileMime.startsWith("image/")
+                                || fileMime.startsWith("video/")
+                                || fileMime.startsWith("audio/"));
+            default:
+                return true;
+        }
     }
 
     public Cursor getMessageSearchCursor(final List<String> term, final String uuid, final android.os.CancellationSignal signal) {

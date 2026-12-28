@@ -1119,6 +1119,17 @@ public class Conversation extends AbstractEntity
         }
     }
 
+    /**
+     * A single-party conversation with the user's own account JID represents the
+     * "Saved Messages" / self-chat feature.
+     */
+    public boolean isSavedMessages() {
+        return mode == MODE_SINGLE
+                && account != null
+                && contactJid != null
+                && contactJid.asBareJid().equals(account.getJid().asBareJid());
+    }
+
     public static String getName(final MucOptions mucOptions, @Nullable final Bookmark bookmark) {
         final String roomName = mucOptions.getName();
         final String bookmarkName = bookmark != null ? bookmark.getName() : null;

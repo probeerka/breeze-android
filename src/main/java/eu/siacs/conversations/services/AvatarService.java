@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
@@ -16,11 +17,14 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.util.DisplayMetrics;
 import android.util.LruCache;
+import android.util.TypedValue;
 import android.view.Surface;
 import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.res.ResourcesCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.graphics.drawable.IconCompat;
 import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
@@ -63,6 +67,7 @@ public class AvatarService {
 	private static final String PREFIX_CONVERSATION = "conversation";
 	private static final String PREFIX_ACCOUNT = "account";
 	private static final String PREFIX_GENERIC = "generic";
+	private static final String PREFIX_SAVED_MESSAGES = "saved_messages";
 
 	private static final String CHANNEL_SYMBOL = "#";
 
@@ -345,11 +350,67 @@ public class AvatarService {
 	}
 
 	public Drawable get(Conversation conversation, int size, boolean cachedOnly) {
+		if (conversation.isSavedMessages()) {
+			return getSavedMessagesAvatar(size, cachedOnly);
+		}
 		if (conversation.getMode() == Conversation.MODE_SINGLE) {
 			return get(conversation.getContact(), size, cachedOnly);
 		} else {
 			return get(conversation.getMucOptions(), size, cachedOnly);
 		}
+	}
+
+	/**
+	 * Returns the avatar for the "Saved Messages" self-chat: a round accent-colored
+	 * background with a white bookmark icon in the center. Cached per size.
+	 */
+	private Drawable getSavedMessagesAvatar(final int size, final boolean cachedOnly) {
+		final XmppConnectionService service = this.mXmppConnectionService;
+		if (service == null) {
+			return null;
+		}
+		final String KEY = PREFIX_SAVED_MESSAGES + "_" + size;
+		final LruCache<String, Drawable> cache = service.getDrawableCache();
+		Drawable avatar = cache.get(KEY);
+		if (avatar != null || cachedOnly) {
+			return avatar;
+		}
+		avatar = createSavedMessagesAvatar(service, size);
+		if (avatar != null) {
+			cache.put(KEY, avatar);
+		}
+		return avatar;
+	}
+
+	private static Drawable createSavedMessagesAvatar(final Context context, final int size) {
+		final int backgroundColor =
+				resolveThemeColor(
+						context, com.google.android.material.R.attr.colorPrimary, 0xff2196f3);
+		final Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+		final Canvas canvas = new Canvas(bitmap);
+		final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+		paint.setColor(backgroundColor);
+		canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint);
+		final Drawable bookmark = ContextCompat.getDrawable(context, R.drawable.ic_bookmark_24dp);
+		if (bookmark != null) {
+			DrawableCompat.setTint(bookmark, Color.WHITE);
+			final int iconSize = (int) (size * 0.55f);
+			final int offset = (size - iconSize) / 2;
+			bookmark.setBounds(offset, offset, offset + iconSize, offset + iconSize);
+			bookmark.draw(canvas);
+		}
+		return new BitmapDrawable(context.getResources(), bitmap);
+	}
+
+	private static int resolveThemeColor(
+			final Context context, final int attr, final int defaultColor) {
+		final TypedValue typedValue = new TypedValue();
+		if (context.getTheme().resolveAttribute(attr, typedValue, true)
+				&& typedValue.type >= TypedValue.TYPE_FIRST_COLOR_INT
+				&& typedValue.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+			return typedValue.data;
+		}
+		return defaultColor;
 	}
 
 	public void clear(Conversation conversation) {

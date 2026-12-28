@@ -172,6 +172,7 @@ import eu.siacs.conversations.entities.ReadByMarker;
 import eu.siacs.conversations.entities.Transferable;
 import eu.siacs.conversations.entities.TransferablePlaceholder;
 import eu.siacs.conversations.http.HttpDownloadConnection;
+import eu.siacs.conversations.persistance.DatabaseBackend;
 import eu.siacs.conversations.persistance.FileBackend;
 import eu.siacs.conversations.services.CallIntegrationConnectionService;
 import eu.siacs.conversations.services.QuickConversationsService;
@@ -309,6 +310,7 @@ public class ConversationFragment extends XmppFragment
     protected CommandAdapter commandAdapter;
     private MediaPreviewAdapter mediaPreviewAdapter;
     private String lastMessageUuid = null;
+    private int savedMessagesFilter = 0;
     private Conversation conversation;
     private FragmentConversationBinding binding;
     private final OnBackPressedCallback selectionModeBackPressed =
@@ -416,6 +418,10 @@ public class ConversationFragment extends XmppFragment
             };
 
     private void loadMoreMessages(boolean paginateBackward, boolean paginationForward) {
+        if (savedMessagesFilter != 0) {
+            // while an attachment filter is active, do not mix unfiltered messages in
+            return;
+        }
         if (paginateBackward && !conversation.messagesLoaded.get()) {
             paginateBackward = false;
         }
@@ -1527,6 +1533,18 @@ public class ConversationFragment extends XmppFragment
         final MenuItem menuTogglePinned = menu.findItem(R.id.action_toggle_pinned);
         final MenuItem menuArchiveChat = menu.findItem(R.id.action_archive);
 
+        final MenuItem menuFilterAttachments = menu.findItem(R.id.action_filter_attachments);
+        if (menuFilterAttachments != null) {
+            final boolean showFilter = conversation != null && conversation.isSavedMessages();
+            menuFilterAttachments.setVisible(showFilter);
+            if (showFilter) {
+                final MenuItem checkedFilterItem = menu.findItem(savedMessagesFilterMenuItemId());
+                if (checkedFilterItem != null) {
+                    checkedFilterItem.setChecked(true);
+                }
+            }
+        }
+
         if (conversation != null) {
             if (conversation.getMode() == Conversation.MODE_MULTI) {
                 menuContactDetails.setVisible(false);
@@ -2315,7 +2333,9 @@ public class ConversationFragment extends XmppFragment
             final MenuItem deleteFile = menu.findItem(R.id.delete_file);
             final MenuItem moderateMessage = menu.findItem(R.id.moderation);
             final MenuItem showErrorMessage = menu.findItem(R.id.show_error_message);
+            final MenuItem saveToSaved = menu.findItem(R.id.action_save_to_saved);
             onlyThisThread.setVisible(!conversation.getLockThread() && m.getThread() != null);
+            saveToSaved.setVisible(!deleted);
             final boolean unInitiatedButKnownSize = MessageUtils.unInitiatedButKnownSize(m);
             final boolean showError =
                     m.getStatus() == Message.STATUS_SEND_FAILED
@@ -2610,6 +2630,9 @@ public class ConversationFragment extends XmppFragment
             case R.id.action_reply:
                 quoteMessage(selectedMessage);
                 return true;
+            case R.id.action_save_to_saved:
+                saveToSavedMessages(selectedMessage);
+                return true;
             default:
                 return onOptionsItemSelected(item);
         }
@@ -2718,10 +2741,83 @@ public class ConversationFragment extends XmppFragment
             case R.id.action_refresh_feature_discovery:
                 refreshFeatureDiscovery();
                 return true;
+            case R.id.filter_all:
+            case R.id.filter_media:
+            case R.id.filter_files:
+            case R.id.filter_audio:
+            case R.id.filter_links:
+                applySavedMessagesFilter(item.getItemId());
+                return true;
             default:
                 break;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    private void applySavedMessagesFilter(final int itemId) {
+        final int filterType;
+        if (itemId == R.id.filter_media) {
+            filterType = DatabaseBackend.FILTER_MEDIA;
+        } else if (itemId == R.id.filter_files) {
+            filterType = DatabaseBackend.FILTER_FILES;
+        } else if (itemId == R.id.filter_audio) {
+            filterType = DatabaseBackend.FILTER_AUDIO;
+        } else if (itemId == R.id.filter_links) {
+            filterType = DatabaseBackend.FILTER_LINKS;
+        } else {
+            filterType = DatabaseBackend.FILTER_ALL;
+        }
+        savedMessagesFilter = filterType;
+        if (filterType == DatabaseBackend.FILTER_ALL) {
+            // reset to the standard feed
+            refresh(false);
+        } else {
+            loadFilteredMessages(filterType);
+        }
+    }
+
+    private void loadFilteredMessages(final int filterType) {
+        final Conversation conv = this.conversation;
+        if (conv == null || binding == null) {
+            return;
+        }
+        requireXmppActivity()
+                .xmppConnectionService
+                .loadFilteredMessages(
+                        conv,
+                        filterType,
+                        200,
+                        (messages, loadedConversation) ->
+                                runOnUiThreadQuiet(
+                                        () -> {
+                                            if (this.conversation != loadedConversation
+                                                    || savedMessagesFilter != filterType) {
+                                                return;
+                                            }
+                                            synchronized (messageList) {
+                                                messageList.clear();
+                                                messageList.addAll(messages);
+                                            }
+                                            messageListAdapter.notifyDataSetChanged();
+                                            binding.messagesView.setSelection(
+                                                    Math.max(0, messageList.size() - 1));
+                                        }));
+    }
+
+    @IdRes
+    private int savedMessagesFilterMenuItemId() {
+        switch (savedMessagesFilter) {
+            case DatabaseBackend.FILTER_MEDIA:
+                return R.id.filter_media;
+            case DatabaseBackend.FILTER_FILES:
+                return R.id.filter_files;
+            case DatabaseBackend.FILTER_AUDIO:
+                return R.id.filter_audio;
+            case DatabaseBackend.FILTER_LINKS:
+                return R.id.filter_links;
+            default:
+                return R.id.filter_all;
+        }
     }
 
     private Message createExtensionSourceMessage(final File file) {
@@ -3743,6 +3839,106 @@ public class ConversationFragment extends XmppFragment
         conversation.getAccount().getPgpDecryptionService().decrypt(message, false);
     }
 
+    private void saveToSavedMessages(final Message source) {
+        final Conversation current = this.conversation;
+        if (current == null || source == null) {
+            return;
+        }
+        final Account account = current.getAccount();
+        final Conversation savedConv =
+                requireXmppActivity()
+                        .xmppConnectionService
+                        .findOrCreateConversation(
+                                account, account.getJid().asBareJid(), false, true);
+        if (savedConv == null) {
+            return;
+        }
+        final String fromJid = current.getAddress().asBareJid().toString();
+        if (source.isFileOrImage()) {
+            saveFileToSavedMessages(savedConv, source, fromJid);
+        } else {
+            final String body =
+                    source.isGeoUri() ? source.getRawBody() : source.getQuoteableBody();
+            if (body == null || body.isEmpty()) {
+                return;
+            }
+            final Message message = new Message(savedConv, body, savedConv.getNextEncryption());
+            Message.configurePrivateMessage(message);
+            message.setForwardFromJid(fromJid);
+            message.setForwardMessageUuid(source.getUuid());
+            new Thread(
+                            () ->
+                                    requireXmppActivity()
+                                            .xmppConnectionService
+                                            .sendMessage(message))
+                    .start();
+        }
+        this.selectedMessage = null;
+        Toast.makeText(requireContext(), R.string.saved_to_saved_messages, Toast.LENGTH_SHORT)
+                .show();
+    }
+
+    private void saveFileToSavedMessages(
+            final Conversation savedConv, final Message source, final String fromJid) {
+        final DownloadableFile file =
+                requireXmppActivity().xmppConnectionService.getFileBackend().getFile(source);
+        if (!file.exists() && !source.hasFileOnRemoteHost()) {
+            Toast.makeText(requireContext(), R.string.file_deleted, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Uri uri;
+        try {
+            final var fileParams = source.getFileParams();
+            final String name = fileParams == null ? null : fileParams.getName();
+            final String displayName = name == null ? file.getName() : name;
+            uri = FileBackend.getUriForFile(requireContext(), file, displayName);
+        } catch (final SecurityException e) {
+            Toast.makeText(
+                            requireContext(),
+                            getString(R.string.no_permission_to_access_x, file.getAbsolutePath()),
+                            Toast.LENGTH_SHORT)
+                    .show();
+            return;
+        }
+        requireXmppActivity()
+                .xmppConnectionService
+                .attachFileToConversation(
+                        savedConv, uri, source.getMimeType(), null, fromJid, source.getUuid());
+    }
+
+    public void openForwardSource(final String forwardFromJid, final String forwardMessageUuid) {
+        if (forwardFromJid == null) {
+            return;
+        }
+        final Conversation current = this.conversation;
+        if (current == null) {
+            return;
+        }
+        final Jid jid;
+        try {
+            jid = Jid.of(forwardFromJid).asBareJid();
+        } catch (final IllegalArgumentException e) {
+            return;
+        }
+        final Account account = current.getAccount();
+        Conversation sourceConv = requireXmppActivity().xmppConnectionService.find(account, jid);
+        if (sourceConv == null) {
+            final boolean muc = !jid.getDomain().equals(account.getJid().getDomain());
+            sourceConv =
+                    requireXmppActivity()
+                            .xmppConnectionService
+                            .findOrCreateConversation(account, jid, muc, true);
+        }
+        if (sourceConv == null) {
+            return;
+        }
+        if (forwardMessageUuid != null) {
+            requireXmppActivity().switchToConversationOnMessage(sourceConv, forwardMessageUuid);
+        } else {
+            requireXmppActivity().switchToConversation(sourceConv);
+        }
+    }
+
     public void privateMessageWith(final Jid counterpart) {
         if (conversation.setOutgoingChatState(Config.DEFAULT_CHAT_STATE)) {
             requireXmppActivity().xmppConnectionService.sendChatState(conversation);
@@ -3953,6 +4149,9 @@ public class ConversationFragment extends XmppFragment
         }
         final Conversation originalConversation = this.conversation;
         this.conversation = conversation;
+        if (originalConversation != conversation) {
+            savedMessagesFilter = 0;
+        }
         // once we set the conversation all is good and it will automatically do the right thing in
         // onStart()
         if (this.binding == null) {
@@ -4593,7 +4792,7 @@ public class ConversationFragment extends XmppFragment
             if (this.conversation != null) {
                 if (messageListAdapter.hasSelection()) {
                     if (notifyConversationRead) binding.messagesView.postDelayed(this::refresh, 1000L);
-                } else {
+                } else if (savedMessagesFilter == 0) {
                     conversation.populateWithMessages(this.messageList, requireXmppActivity().xmppConnectionService);
                     try {
                         updateStatusMessages();

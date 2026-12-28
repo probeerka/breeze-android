@@ -742,6 +742,16 @@
     <string name="please_wait">Подождите…</string>
     <string name="no_microphone_permission">Предоставить %1$s разрешение на использование микрофона</string>
     <string name="search_messages">Поиск сообщений</string>
+    <string name="saved_messages">Избранное</string>
+    <string name="save_to_saved_messages">В избранное</string>
+    <string name="saved_to_saved_messages">Сохранено в Избранное</string>
+    <string name="forwarded_from">Переслано от: %s</string>
+    <string name="filter_attachments">Фильтр вложений</string>
+    <string name="filter_all">Все сообщения</string>
+    <string name="filter_media">Фото и видео</string>
+    <string name="filter_files">Файлы</string>
+    <string name="filter_audio">Аудио и голосовые</string>
+    <string name="filter_links">Ссылки</string>
     <string name="gif">GIF</string>
     <string name="view_conversation">Посмотреть беседу</string>
     <string name="pref_use_share_location_plugin">Расширение для обмена информацией о местонахождении</string>
