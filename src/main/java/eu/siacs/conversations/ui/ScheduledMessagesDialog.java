@@ -15,7 +15,10 @@ import android.widget.Toast;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
+import com.google.android.material.datepicker.MaterialDatePicker;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.timepicker.MaterialTimePicker;
 import com.google.common.base.Strings;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
@@ -27,10 +30,13 @@ import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager.ScheduledEntry;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager.ScheduledException;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
+import java.util.function.LongConsumer;
 
 /**
  * Dialog listing the messages this account has scheduled on the server but that have not been
@@ -443,5 +449,114 @@ public class ScheduledMessagesDialog {
             };
         }
         return fallback;
+    }
+
+    /**
+     * Shows the quick-pick presets dialog for choosing a delivery time and, for the custom
+     * option, the date and time pickers. Invokes {@code onTimePicked} with the chosen absolute
+     * delivery time in unix seconds. Shared by scheduling from the chat input and rescheduling
+     * on the scheduled-messages screen.
+     */
+    public static void pickDeliveryTime(
+            final FragmentActivity activity,
+            final long initialUnixSec,
+            final LongConsumer onTimePicked) {
+        final Calendar now = Calendar.getInstance();
+        final List<String> labels = new ArrayList<>();
+        final List<Long> times = new ArrayList<>();
+        labels.add(activity.getString(R.string.schedule_preset_15m));
+        times.add(now.getTimeInMillis() / 1000L + 15 * 60);
+        labels.add(activity.getString(R.string.schedule_preset_1h));
+        times.add(now.getTimeInMillis() / 1000L + 60 * 60);
+        // Offer "today at 20:00" only while there is still meaningful buffer left
+        final int minutesOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        if (minutesOfDay < 19 * 60 + 30) {
+            final Calendar evening = Calendar.getInstance();
+            evening.set(Calendar.HOUR_OF_DAY, 20);
+            evening.set(Calendar.MINUTE, 0);
+            evening.set(Calendar.SECOND, 0);
+            evening.set(Calendar.MILLISECOND, 0);
+            labels.add(activity.getString(R.string.schedule_preset_today_evening));
+            times.add(evening.getTimeInMillis() / 1000L);
+        }
+        final Calendar tomorrow = Calendar.getInstance();
+        tomorrow.add(Calendar.DAY_OF_YEAR, 1);
+        tomorrow.set(Calendar.HOUR_OF_DAY, 9);
+        tomorrow.set(Calendar.MINUTE, 0);
+        tomorrow.set(Calendar.SECOND, 0);
+        tomorrow.set(Calendar.MILLISECOND, 0);
+        labels.add(activity.getString(R.string.schedule_preset_tomorrow_morning));
+        times.add(tomorrow.getTimeInMillis() / 1000L);
+        labels.add(activity.getString(R.string.schedule_preset_custom));
+        times.add(null);
+
+        new MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.schedule_preset_title)
+                .setItems(
+                        labels.toArray(new CharSequence[0]),
+                        (dialog, which) -> {
+                            final Long time = times.get(which);
+                            if (time == null) {
+                                pickCustomDateTime(activity, initialUnixSec, onTimePicked);
+                            } else {
+                                acceptTime(activity, time, onTimePicked);
+                            }
+                        })
+                .show();
+    }
+
+    private static void acceptTime(
+            final FragmentActivity activity,
+            final long deliverAtUnixSec,
+            final LongConsumer onTimePicked) {
+        final long nowSec = System.currentTimeMillis() / 1000;
+        if (deliverAtUnixSec <= nowSec) {
+            Toast.makeText(activity, R.string.scheduled_must_be_future, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (deliverAtUnixSec > nowSec + 365L * 24 * 3600) {
+            Toast.makeText(activity, R.string.scheduled_too_far_future, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        onTimePicked.accept(deliverAtUnixSec);
+    }
+
+    private static void pickCustomDateTime(
+            final FragmentActivity activity,
+            final long initialUnixSec,
+            final LongConsumer onTimePicked) {
+        final Calendar current = Calendar.getInstance();
+        current.setTimeInMillis(initialUnixSec * 1000L);
+        final MaterialDatePicker<Long> datePicker =
+                MaterialDatePicker.Builder.datePicker()
+                        .setTitleText(activity.getString(R.string.scheduled_pick_date))
+                        .setSelection(current.getTimeInMillis())
+                        .build();
+        datePicker.addOnPositiveButtonClickListener(
+                selection -> {
+                    final Calendar day = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+                    day.setTimeInMillis(selection);
+                    final MaterialTimePicker timePicker =
+                            new MaterialTimePicker.Builder()
+                                    .setHour(current.get(Calendar.HOUR_OF_DAY))
+                                    .setMinute(current.get(Calendar.MINUTE))
+                                    .setTitleText(activity.getString(R.string.scheduled_pick_time))
+                                    .build();
+                    timePicker.addOnPositiveButtonClickListener(
+                            v -> {
+                                final Calendar when = Calendar.getInstance();
+                                when.set(
+                                        day.get(Calendar.YEAR),
+                                        day.get(Calendar.MONTH),
+                                        day.get(Calendar.DAY_OF_MONTH),
+                                        timePicker.getHour(),
+                                        timePicker.getMinute(),
+                                        0);
+                                when.set(Calendar.MILLISECOND, 0);
+                                acceptTime(activity, when.getTimeInMillis() / 1000L, onTimePicked);
+                            });
+                    timePicker.show(activity.getSupportFragmentManager(), "scheduled_time");
+                });
+        datePicker.show(activity.getSupportFragmentManager(), "scheduled_date");
     }
 }

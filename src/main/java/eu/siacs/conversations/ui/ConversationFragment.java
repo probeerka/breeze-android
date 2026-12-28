@@ -12,11 +12,9 @@ import static eu.siacs.conversations.utils.PermissionUtils.writeGranted;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.DatePickerDialog;
 import android.app.FragmentManager;
 import android.app.PendingIntent;
 import android.app.ProgressDialog;
-import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -2706,14 +2704,7 @@ public class ConversationFragment extends XmppFragment
                 scheduleMessageOnServer();
                 return true;
             case R.id.action_scheduled_messages:
-                final var scheduledMessagesIntent =
-                        new Intent(requireContext(), ScheduledMessagesActivity.class);
-                scheduledMessagesIntent.putExtra(
-                        ScheduledMessagesActivity.EXTRA_ACCOUNT,
-                        conversation.getAccount().getJid().asBareJid().toString());
-                scheduledMessagesIntent.putExtra(
-                        ScheduledMessagesActivity.EXTRA_CONVERSATION, conversation.getUuid());
-                startActivity(scheduledMessagesIntent);
+                openScheduledMessagesActivity();
                 return true;
             case R.id.action_search:
                 startSearch();
@@ -2891,43 +2882,10 @@ public class ConversationFragment extends XmppFragment
         if (trustKeysIfNeeded(conversation, REQUEST_TRUST_KEYS_TEXT)) {
             return;
         }
-        final Calendar today = Calendar.getInstance();
-        final DatePickerDialog datePickerDialog =
-                new DatePickerDialog(
-                        requireContext(),
-                        (view, year, month, dayOfMonth) -> {
-                            final var now = Calendar.getInstance();
-                            final TimePickerDialog timePickerDialog =
-                                    new TimePickerDialog(
-                                            requireContext(),
-                                            (timeView, hourOfDay, minute) -> {
-                                                final Calendar when = Calendar.getInstance();
-                                                when.set(year, month, dayOfMonth, hourOfDay, minute, 0);
-                                                when.set(Calendar.MILLISECOND, 0);
-                                                final long deliverAtUnixSec = when.getTimeInMillis() / 1000;
-                                                final long nowSec = System.currentTimeMillis() / 1000;
-                                                if (deliverAtUnixSec <= nowSec) {
-                                                    Toast.makeText(requireContext(), R.string.scheduled_must_be_future, Toast.LENGTH_SHORT).show();
-                                                    return;
-                                                }
-                                                if (deliverAtUnixSec > nowSec + 365L * 24 * 3600) {
-                                                    Toast.makeText(requireContext(), R.string.scheduled_too_far_future, Toast.LENGTH_SHORT).show();
-                                                    return;
-                                                }
-                                                performServerSchedule(deliverAtUnixSec, text);
-                                            },
-                                            now.get(Calendar.HOUR_OF_DAY),
-                                            now.get(Calendar.MINUTE),
-                                            android.text.format.DateFormat.is24HourFormat(requireContext()));
-                            timePickerDialog.setTitle(R.string.scheduled_pick_time);
-                            timePickerDialog.show();
-                        },
-                        today.get(Calendar.YEAR),
-                        today.get(Calendar.MONTH),
-                        today.get(Calendar.DAY_OF_MONTH));
-        datePickerDialog.setTitle(R.string.scheduled_pick_date);
-        datePickerDialog.getDatePicker().setMinDate(today.getTimeInMillis());
-        datePickerDialog.show();
+        ScheduledMessagesDialog.pickDeliveryTime(
+                requireActivity(),
+                System.currentTimeMillis() / 1000,
+                deliverAtUnixSec -> performServerSchedule(deliverAtUnixSec, text));
     }
 
     private void performServerSchedule(final long deliverAtUnixSec, final String text) {
@@ -2948,6 +2906,7 @@ public class ConversationFragment extends XmppFragment
                     public void onSuccess(final String serverId) {
                         Toast.makeText(requireContext(), R.string.scheduled_success, Toast.LENGTH_SHORT).show();
                         messageSent();
+                        refreshScheduledQueueButton();
                     }
 
                     @Override
@@ -2957,6 +2916,72 @@ public class ConversationFragment extends XmppFragment
                     }
                 },
                 ContextCompat.getMainExecutor(requireContext()));
+    }
+
+    /** Opens the scheduled-messages screen for the current conversation. */
+    private void openScheduledMessagesActivity() {
+        if (conversation == null) {
+            return;
+        }
+        final var intent = new Intent(requireContext(), ScheduledMessagesActivity.class);
+        intent.putExtra(
+                ScheduledMessagesActivity.EXTRA_ACCOUNT,
+                conversation.getAccount().getJid().asBareJid().toString());
+        intent.putExtra(ScheduledMessagesActivity.EXTRA_CONVERSATION, conversation.getUuid());
+        startActivity(intent);
+    }
+
+    /** Shows or hides the queue badge in the input row depending on the pending queue size. */
+    private void refreshScheduledQueueButton() {
+        if (!isAdded()) {
+            return;
+        }
+        if (conversation == null || !canScheduleOnServer() || conversation.getAddress() == null) {
+            binding.scheduledQueueButton.setVisibility(View.GONE);
+            return;
+        }
+        final var connection = conversation.getAccount().getXmppConnection();
+        if (connection == null || !conversation.getAccount().isOnlineAndConnected()) {
+            binding.scheduledQueueButton.setVisibility(View.GONE);
+            return;
+        }
+        final var manager = connection.getManager(ScheduledMessageManager.class);
+        final var future =
+                manager.queryScheduledMessages(
+                        conversation.getAccount(), conversation.getAddress().asBareJid());
+        final var mainExecutor = ContextCompat.getMainExecutor(requireContext());
+        Futures.addCallback(
+                future,
+                new FutureCallback<List<ScheduledMessageManager.ScheduledEntry>>() {
+                    @Override
+                    public void onSuccess(final List<ScheduledMessageManager.ScheduledEntry> entries) {
+                        if (!isAdded()) {
+                            return;
+                        }
+                        updateScheduledQueueButton(entries.size());
+                    }
+
+                    @Override
+                    public void onFailure(final Throwable throwable) {
+                        if (!isAdded()) {
+                            return;
+                        }
+                        binding.scheduledQueueButton.setVisibility(View.GONE);
+                    }
+                },
+                mainExecutor);
+    }
+
+    private void updateScheduledQueueButton(final int count) {
+        if (count > 0) {
+            binding.scheduledQueueButton.setVisibility(View.VISIBLE);
+            binding.scheduledQueueBadge.setText(String.valueOf(count));
+            binding.scheduledQueueButton.setContentDescription(
+                    getString(R.string.scheduled_queue_button_desc, count));
+            binding.scheduledQueueButton.setOnClickListener(v -> openScheduledMessagesActivity());
+        } else {
+            binding.scheduledQueueButton.setVisibility(View.GONE);
+        }
     }
 
     private void refreshFeatureDiscovery() {
@@ -3486,6 +3511,7 @@ public class ConversationFragment extends XmppFragment
     public void onResume() {
         super.onResume();
         binding.messagesView.post(this::fireReadEvent);
+        refreshScheduledQueueButton();
     }
 
     private void fireReadEvent() {
@@ -4129,6 +4155,7 @@ public class ConversationFragment extends XmppFragment
             pendingExtras.push(extras);
         }
         resetUnreadMessagesCount();
+        refreshScheduledQueueButton();
     }
 
     private void reInit(Conversation conversation) {

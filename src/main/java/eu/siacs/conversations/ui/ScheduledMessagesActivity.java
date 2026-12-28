@@ -14,9 +14,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
-import com.google.android.material.datepicker.MaterialDatePicker;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.timepicker.MaterialTimePicker;
 import com.google.common.base.Strings;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
@@ -27,7 +25,6 @@ import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.Message;
 import eu.siacs.conversations.ui.adapter.MessageAdapter;
 import eu.siacs.conversations.ui.util.DateSeparator;
-import eu.siacs.conversations.ui.util.ListViewUtils;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager.ScheduledEntry;
@@ -35,12 +32,14 @@ import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 import java.io.IOException;
 import java.io.StringReader;
+import java.text.DateFormat;
 import java.util.ArrayList;
-import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.TimeZone;
 
 /**
  * Standalone screen listing the messages this account has scheduled on the server for a single
@@ -103,6 +102,12 @@ public class ScheduledMessagesActivity extends XmppActivity {
                         final ScheduledEntry entry =
                                 message == null ? null : entriesByUuid.get(message.getUuid());
                         if (entry != null) {
+                            // Show the scheduled delivery date+time explicitly on every row,
+                            // independent of the day separators
+                            final TextView timeView = view.findViewById(R.id.message_time);
+                            if (timeView != null) {
+                                timeView.setText("🕒 " + formatDeliverAt(entry.deliverAtUnixSec));
+                            }
                             // Replace the adapters own listeners so a tap or long press
                             // anywhere on the row (bubble, body, margins) opens the actions
                             final View.OnClickListener clickListener =
@@ -227,6 +232,8 @@ public class ScheduledMessagesActivity extends XmppActivity {
 
     private void populate(final List<ScheduledEntry> entries) {
         progress.setVisibility(View.GONE);
+        // Nearest delivery first, furthest last; the list renders top-down
+        Collections.sort(entries, (a, b) -> Long.compare(a.deliverAtUnixSec, b.deliverAtUnixSec));
         synchronized (messages) {
             messages.clear();
             entriesByUuid.clear();
@@ -245,7 +252,6 @@ public class ScheduledMessagesActivity extends XmppActivity {
             showEmptyState();
         } else {
             emptyView.setVisibility(View.GONE);
-            ListViewUtils.scrollToBottom(scheduledMessagesList);
         }
     }
 
@@ -310,6 +316,12 @@ public class ScheduledMessagesActivity extends XmppActivity {
             Log.w(Config.LOGTAG, "could not extract body from scheduled message xml", e);
         }
         return null;
+    }
+
+    /** Formats a unix timestamp in the local time zone and locale. */
+    private static String formatDeliverAt(final long deliverAtUnixSec) {
+        return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault())
+                .format(new Date(deliverAtUnixSec * 1000L));
     }
 
     /** Wire message for cancel + re-schedule operations; keeps the original encryption. */
@@ -389,58 +401,18 @@ public class ScheduledMessagesActivity extends XmppActivity {
     }
 
     private void reschedule(final ScheduledEntry entry) {
-        final Calendar current = Calendar.getInstance();
-        current.setTimeInMillis(entry.deliverAtUnixSec * 1000L);
-        final MaterialDatePicker<Long> datePicker =
-                MaterialDatePicker.Builder.datePicker()
-                        .setTitleText(getString(R.string.scheduled_pick_date))
-                        .setSelection(current.getTimeInMillis())
-                        .build();
-        datePicker.addOnPositiveButtonClickListener(
-                selection -> {
-                    final Calendar day = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-                    day.setTimeInMillis(selection);
-                    final MaterialTimePicker timePicker =
-                            new MaterialTimePicker.Builder()
-                                    .setHour(current.get(Calendar.HOUR_OF_DAY))
-                                    .setMinute(current.get(Calendar.MINUTE))
-                                    .setTitleText(getString(R.string.scheduled_pick_time))
-                                    .build();
-                    timePicker.addOnPositiveButtonClickListener(
-                            v -> {
-                                final Calendar when = Calendar.getInstance();
-                                when.set(
-                                        day.get(Calendar.YEAR),
-                                        day.get(Calendar.MONTH),
-                                        day.get(Calendar.DAY_OF_MONTH),
-                                        timePicker.getHour(),
-                                        timePicker.getMinute(),
-                                        0);
-                                when.set(Calendar.MILLISECOND, 0);
-                                final long deliverAtUnixSec = when.getTimeInMillis() / 1000;
-                                final long nowSec = System.currentTimeMillis() / 1000;
-                                if (deliverAtUnixSec <= nowSec) {
-                                    Toast.makeText(this, R.string.scheduled_must_be_future, Toast.LENGTH_SHORT)
-                                            .show();
-                                    return;
-                                }
-                                if (deliverAtUnixSec > nowSec + 365L * 24 * 3600) {
-                                    Toast.makeText(this, R.string.scheduled_too_far_future, Toast.LENGTH_SHORT)
-                                            .show();
-                                    return;
-                                }
-                                final Message replacement =
-                                        buildReplacementMessage(entry, resolveText(entry));
-                                if (replacement == null) {
-                                    Toast.makeText(this, R.string.scheduled_empty_text, Toast.LENGTH_SHORT)
-                                            .show();
-                                    return;
-                                }
-                                replaceScheduledMessage(entry, replacement, deliverAtUnixSec);
-                            });
-                    timePicker.show(getSupportFragmentManager(), "scheduled_time");
+        ScheduledMessagesDialog.pickDeliveryTime(
+                this,
+                entry.deliverAtUnixSec,
+                deliverAtUnixSec -> {
+                    final Message replacement = buildReplacementMessage(entry, resolveText(entry));
+                    if (replacement == null) {
+                        Toast.makeText(this, R.string.scheduled_empty_text, Toast.LENGTH_SHORT)
+                                .show();
+                        return;
+                    }
+                    replaceScheduledMessage(entry, replacement, deliverAtUnixSec);
                 });
-        datePicker.show(getSupportFragmentManager(), "scheduled_date");
     }
 
     /** Cancel + re-schedule, because the protocol offers no update operation. */

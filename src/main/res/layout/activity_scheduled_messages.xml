@@ -30,8 +30,7 @@
             android:clipToPadding="false"
             android:divider="@android:color/transparent"
             android:dividerHeight="0dp"
-            android:paddingBottom="8dp"
-            android:stackFromBottom="true" />
+            android:paddingBottom="8dp" />
 
         <ProgressBar
             android:id="@+id/progress"
