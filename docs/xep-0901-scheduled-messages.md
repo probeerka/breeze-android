@@ -1,6 +1,6 @@
 # XEP-0901: Scheduled Message Delivery
 
-- **Status:** Custom extension (Cheogram/Conversations), version **1.0.0**
+- **Status:** Custom extension (Cheogram/Conversations), version **1.1.0**
 - **Namespace:** `urn:custom:scheduled:1`
 - **Legacy namespace:** `urn:custom:scheduled` (pre-versioning clients; servers MUST keep answering requests in whichever namespace they arrived with)
 - **Reference implementation:** Prosody module `mod_scheduled_messages` (`scheduled_messages.lua` in this repository); client counterpart: `ScheduledMessageManager`
@@ -42,9 +42,19 @@ and the legacy `urn:custom:scheduled`) in **two** places:
   <query xmlns='http://jabber.org/protocol/disco#info'>
     <feature var='urn:custom:scheduled:1'/>
     <feature var='urn:custom:scheduled'/>
+    <!-- since 1.1.0: module version via a data form -->
+    <x xmlns='jabber:x:data' type='result'>
+      <field var='FORM_TYPE' type='hidden'><value>urn:custom:scheduled:1</value></field>
+      <field var='urn:custom:scheduled:1#version'><value>1.1.0</value></field>
+    </x>
   </query>
 </iq>
 ```
+
+Since **1.1.0** the account disco#info response additionally carries a
+`jabber:x:data` form exposing the server module version (field
+`urn:custom:scheduled:1#version`). Clients MAY cache it and display it (e.g., on
+the server info screen); the listing response below is the primary source.
 
 Clients MUST treat the absence of `urn:custom:scheduled:1` as "scheduling not
 supported" and hide scheduling UI. Cheogram checks the account (bare JID)
@@ -125,11 +135,15 @@ Limits enforced by the reference server: at most **100 entries per user** and
 Response; each `<item/>` carries metadata attributes plus, as the **primary data
 source**, the full embedded `<message/>` stanza (body text, OOB URL, encryption
 payloads). The `preview` attribute is kept only for backward compatibility with
-old clients and may be truncated:
+old clients and may be truncated.
+
+Since **1.1.0** the response `<query/>` carries a `version` attribute with the
+server module version; clients SHOULD cache it and MAY display it (e.g., as
+"Available (v1.1.0)" on the server info screen).
 
 ```xml
 <iq type='result' id='list1' to='user@example.com/cpu'>
-  <query xmlns='urn:custom:scheduled:1'>
+  <query xmlns='urn:custom:scheduled:1' version='1.1.0'>
     <item id='f47ac10b-...' to='alice@example.org' deliver_at='1735689600' preview='hello later'>
       <message xmlns='jabber:client' to='alice@example.org' type='chat' id='m1'>
         <body>hello later</body>

@@ -15,7 +15,7 @@ local xml = require "util.xml";
 local uuid_gen = require "util.uuid".generate;
 local os_time = os.time;
 
-local MODULE_VERSION = "1.0.0";
+local MODULE_VERSION = "1.1.0";
 local XMLNS = "urn:custom:scheduled:1";
 -- Обратная совместимость со старыми сборками APK (до версионирования)
 local XMLNS_LEGACY = "urn:custom:scheduled";
@@ -74,6 +74,16 @@ module:add_feature(XMLNS_LEGACY);
 module:hook("account-disco-info", function(event)
     event.reply:tag("feature", { var = XMLNS }):up();
     event.reply:tag("feature", { var = XMLNS_LEGACY }):up();
+    -- Отдаём версию модуля через форму jabber:x:data, чтобы клиент мог показать
+    -- её на экране «Информация о сервере» без отдельного запроса очереди
+    local form = event.reply:tag("x", { xmlns = "jabber:x:data", type = "result" });
+    local form_type = form:tag("field", { var = "FORM_TYPE", type = "hidden" });
+    form_type:tag("value"):text(XMLNS);
+    form_type:up();
+    local version_field = form:tag("field", { var = XMLNS .. "#version" });
+    version_field:tag("value"):text(MODULE_VERSION);
+    version_field:up();
+    form:up();
 end);
 
 module:log("info", "Loaded mod_scheduled_messages v%s (%s)", MODULE_VERSION, XMLNS);
@@ -439,7 +449,8 @@ local function handle_query(event)
     -- st.reply():tag() возвращает дочерний элемент (query), а не iq;
     -- отправлять клиенту нужно именно iq, поэтому держим их отдельно
     local reply = st.reply(stanza);
-    local query = reply:tag("query", { xmlns = req_xmlns });
+    -- version: клиент кэширует его и показывает на экране «Информация о сервере"
+    local query = reply:tag("query", { xmlns = req_xmlns, version = MODULE_VERSION });
     local stored_items = store:get(username);
     local items = stored_items or {};
 

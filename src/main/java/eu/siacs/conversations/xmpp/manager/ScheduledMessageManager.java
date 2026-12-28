@@ -63,6 +63,8 @@ public class ScheduledMessageManager extends AbstractManager {
 
     private static final String ENCRYPTION_KEY_PREFIX = "enc_";
 
+    private static final String SERVER_VERSION_KEY = "server_module_version";
+
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor(
                     runnable -> new Thread(runnable, "ScheduledMessageManager"));
@@ -277,6 +279,11 @@ public class ScheduledMessageManager extends AbstractManager {
                                         + ": scheduled messages query response contained no query element");
                         throw new IllegalStateException(
                                 "server response contained no query element");
+                    }
+                    // Cache the module version reported in the response for the server info screen
+                    final var serverVersion = queryResponse.getVersion();
+                    if (!Strings.isNullOrEmpty(serverVersion)) {
+                        previews().edit().putString(SERVER_VERSION_KEY, serverVersion).apply();
                     }
                     final var entries = new ArrayList<ScheduledEntry>();
                     for (final var item : queryResponse.getExtensions(ScheduledItem.class)) {
@@ -532,6 +539,15 @@ public class ScheduledMessageManager extends AbstractManager {
     /** Encryption originally used for the scheduled message, or -1 when unknown. */
     public int cachedEncryption(final String serverId) {
         return previews().getInt(ENCRYPTION_KEY_PREFIX + serverId, -1);
+    }
+
+    /**
+     * Version of the server module as reported in the {@code version} attribute of a listing
+     * response, persisted across restarts; null until a response carrying a version is seen.
+     */
+    @Nullable
+    public String getServerModuleVersion() {
+        return previews().getString(SERVER_VERSION_KEY, null);
     }
 
     private SharedPreferences previews() {

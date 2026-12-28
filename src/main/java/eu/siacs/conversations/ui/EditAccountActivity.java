@@ -1404,8 +1404,19 @@ public class EditAccountActivity extends OmemoActivity
             } else {
                 this.binding.serverInfoMam.setText(R.string.server_info_unavailable);
             }
-            if (connection.getManager(ScheduledMessageManager.class).hasFeature()) {
-                this.binding.serverInfoScheduledMessages.setText(R.string.server_info_available);
+            final var scheduledManager = connection.getManager(ScheduledMessageManager.class);
+            if (scheduledManager.hasFeature()) {
+                final var scheduledVersion = scheduledManager.getServerModuleVersion();
+                if (scheduledVersion != null) {
+                    // Show the server module version once a listing response reported it
+                    this.binding.serverInfoScheduledMessages.setText(
+                            getString(R.string.server_info_available)
+                                    + " (v"
+                                    + scheduledVersion
+                                    + ")");
+                } else {
+                    this.binding.serverInfoScheduledMessages.setText(R.string.server_info_available);
+                }
             } else {
                 this.binding.serverInfoScheduledMessages.setText(R.string.server_info_unavailable);
             }

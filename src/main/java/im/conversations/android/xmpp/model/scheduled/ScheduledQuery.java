@@ -1,5 +1,6 @@
 package im.conversations.android.xmpp.model.scheduled;
 
+import androidx.annotation.Nullable;
 import eu.siacs.conversations.xmpp.Jid;
 import im.conversations.android.annotation.XmlElement;
 import im.conversations.android.xmpp.model.Extension;
@@ -26,5 +27,14 @@ public class ScheduledQuery extends Extension {
     /** Recipient filter understood by the updated server module ({@code to} attribute). */
     public void setTo(final Jid jid) {
         this.setAttribute("to", jid);
+    }
+
+    /**
+     * Version of the server module that answered the listing request, or null when the server
+     * does not report one (pre-1.1.0 modules).
+     */
+    @Nullable
+    public String getVersion() {
+        return this.getAttribute("version");
     }
 }
