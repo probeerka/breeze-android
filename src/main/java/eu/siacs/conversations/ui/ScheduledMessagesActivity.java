@@ -12,6 +12,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -106,7 +107,13 @@ public class ScheduledMessagesActivity extends XmppActivity {
                             // independent of the day separators
                             final TextView timeView = view.findViewById(R.id.message_time);
                             if (timeView != null) {
-                                timeView.setText("🕒 " + formatDeliverAt(entry.deliverAtUnixSec));
+                                if (entry.isWhenOnline()) {
+                                    timeView.setText(
+                                            getString(R.string.scheduled_when_online_badge));
+                                } else {
+                                    timeView.setText(
+                                            "🕒 " + formatDeliverAt(entry.deliverAtUnixSec));
+                                }
                             }
                             // Replace the adapters own listeners so a tap or long press
                             // anywhere on the row (bubble, body, margins) opens the actions
@@ -232,8 +239,18 @@ public class ScheduledMessagesActivity extends XmppActivity {
 
     private void populate(final List<ScheduledEntry> entries) {
         progress.setVisibility(View.GONE);
-        // Nearest delivery first, furthest last; the list renders top-down
-        Collections.sort(entries, (a, b) -> Long.compare(a.deliverAtUnixSec, b.deliverAtUnixSec));
+        // "When online" tasks first, then time-based ones by nearest delivery;
+        // the list renders top-down
+        Collections.sort(
+                entries,
+                (a, b) -> {
+                    final boolean aOnline = a.isWhenOnline();
+                    final boolean bOnline = b.isWhenOnline();
+                    if (aOnline != bOnline) {
+                        return aOnline ? -1 : 1;
+                    }
+                    return Long.compare(a.deliverAtUnixSec, b.deliverAtUnixSec);
+                });
         synchronized (messages) {
             messages.clear();
             entriesByUuid.clear();
@@ -269,7 +286,12 @@ public class ScheduledMessagesActivity extends XmppActivity {
                 new Message(conversation, text, Message.ENCRYPTION_NONE, Message.STATUS_WAITING);
         message.setEncryption(Message.ENCRYPTION_NONE);
         message.setBody(text);
-        message.setTime(entry.deliverAtUnixSec * 1000L);
+        // Online-triggered entries have no real delivery time (server stores 0); use now so the
+        // row groups under today's date separator instead of the epoch
+        message.setTime(
+                entry.isWhenOnline()
+                        ? System.currentTimeMillis()
+                        : entry.deliverAtUnixSec * 1000L);
         message.setThread(conversation.getThread());
         // Only attach attachment params when there actually is an OOB URL: otherwise the
         // adapter would treat the message as a file and hide the text body
@@ -337,6 +359,12 @@ public class ScheduledMessagesActivity extends XmppActivity {
                         encryption >= 0 ? encryption : conversation.getNextEncryption());
         message.setThread(conversation.getThread());
         if (!Strings.isNullOrEmpty(entry.oobUrl)) {
+            // Media entry: let MessageGenerator rebuild <body>=url + <x oob> from the file
+            // params; passing the URL as plain body text would duplicate it in the stanza
+            message.setType(Message.TYPE_FILE);
+            if (text.equals(entry.oobUrl)) {
+                message.setBody("");
+            }
             final Message.FileParams fileParams = new Message.FileParams();
             fileParams.url = entry.oobUrl;
             message.setFileParams(fileParams);
@@ -395,15 +423,22 @@ public class ScheduledMessagesActivity extends XmppActivity {
                                             replaceScheduledMessage(
                                                     entry,
                                                     buildReplacementMessage(entry, text),
-                                                    entry.deliverAtUnixSec);
+                                                    entry.deliverAtUnixSec,
+                                                    entry.trigger);
                                         }));
         dialog.show();
     }
 
     private void reschedule(final ScheduledEntry entry) {
+        // Allow converting between timed delivery and "when online" for single conversations
+        final Runnable onWhenOnline =
+                conversation != null && conversation.getMode() == Conversation.MODE_SINGLE
+                        ? () -> rescheduleWhenOnline(entry)
+                        : null;
         ScheduledMessagesDialog.pickDeliveryTime(
                 this,
                 entry.deliverAtUnixSec,
+                onWhenOnline,
                 deliverAtUnixSec -> {
                     final Message replacement = buildReplacementMessage(entry, resolveText(entry));
                     if (replacement == null) {
@@ -411,13 +446,30 @@ public class ScheduledMessagesActivity extends XmppActivity {
                                 .show();
                         return;
                     }
-                    replaceScheduledMessage(entry, replacement, deliverAtUnixSec);
+                    replaceScheduledMessage(entry, replacement, deliverAtUnixSec, null);
                 });
+    }
+
+    /** Converts a scheduled entry to recipient-presence-triggered delivery. */
+    private void rescheduleWhenOnline(final ScheduledEntry entry) {
+        final Message replacement = buildReplacementMessage(entry, resolveText(entry));
+        if (replacement == null) {
+            Toast.makeText(this, R.string.scheduled_empty_text, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        replaceScheduledMessage(
+                entry,
+                replacement,
+                System.currentTimeMillis() / 1000,
+                ScheduledMessageManager.TRIGGER_ONLINE);
     }
 
     /** Cancel + re-schedule, because the protocol offers no update operation. */
     private void replaceScheduledMessage(
-            final ScheduledEntry entry, final Message replacement, final long deliverAtUnixSec) {
+            final ScheduledEntry entry,
+            final Message replacement,
+            final long deliverAtUnixSec,
+            @Nullable final String trigger) {
         final var deleteFuture = manager.deleteScheduledMessage(entry.id);
         Futures.addCallback(
                 deleteFuture,
@@ -433,7 +485,8 @@ public class ScheduledMessagesActivity extends XmppActivity {
                             refreshList();
                             return;
                         }
-                        final var scheduleFuture = manager.scheduleMessage(replacement, deliverAtUnixSec);
+                        final var scheduleFuture =
+                                manager.scheduleMessage(replacement, deliverAtUnixSec, trigger);
                         Futures.addCallback(
                                 scheduleFuture,
                                 new FutureCallback<String>() {
@@ -498,12 +551,25 @@ public class ScheduledMessagesActivity extends XmppActivity {
     /** Fresh message for immediate delivery; unlike the virtual display messages it is persisted by sendMessage. */
     private Message buildSendableMessage(final ScheduledEntry entry) {
         final int encryption = manager.cachedEncryption(entry.id);
+        final String text = Strings.nullToEmpty(resolveText(entry));
         final Message message =
                 new Message(
                         conversation,
-                        Strings.nullToEmpty(resolveText(entry)),
+                        text,
                         encryption >= 0 ? encryption : conversation.getNextEncryption());
         message.setThread(conversation.getThread());
+        if (!Strings.isNullOrEmpty(entry.oobUrl)) {
+            // Media entry: rebuild <body>=url + <x oob> via MessageGenerator instead of sending
+            // the bare URL as plain text; clearing the duplicated body lets the generator own it
+            message.setType(Message.TYPE_FILE);
+            if (text.equals(entry.oobUrl)) {
+                message.setBody("");
+            }
+            final Message.FileParams fileParams = new Message.FileParams();
+            fileParams.url = entry.oobUrl;
+            message.setFileParams(fileParams);
+            message.setOob(true);
+        }
         return message;
     }
 

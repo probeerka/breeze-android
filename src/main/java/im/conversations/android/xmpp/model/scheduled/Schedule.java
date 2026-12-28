@@ -1,5 +1,6 @@
 package im.conversations.android.xmpp.model.scheduled;
 
+import androidx.annotation.Nullable;
 import im.conversations.android.annotation.XmlElement;
 import im.conversations.android.xmpp.model.Extension;
 
@@ -30,5 +31,18 @@ public class Schedule extends Extension {
 
     public String getId() {
         return this.getAttribute("id");
+    }
+
+    /**
+     * Delivery trigger; {@code "online"} asks the server to deliver the message as soon as the
+     * recipient becomes available, instead of at {@link #getDeliverAt()}.
+     */
+    public void setTrigger(@Nullable final String trigger) {
+        this.setAttribute("trigger", trigger);
+    }
+
+    @Nullable
+    public String getTrigger() {
+        return this.getAttribute("trigger");
     }
 }

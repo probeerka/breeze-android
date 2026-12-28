@@ -110,6 +110,7 @@ import com.google.common.collect.Ordering;
 import com.google.common.io.Files;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.FutureCallback;
+import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
 
 import com.otaliastudios.autocomplete.Autocomplete;
@@ -2867,12 +2868,18 @@ public class ConversationFragment extends XmppFragment
     }
 
     /**
-     * Schedules the current text input on the server via urn:custom:scheduled:1. Only offered when
-     * the account server advertises the feature (see ConversationMenuConfigurator).
+     * Schedules the current input on the server via urn:custom:scheduled:1. Only offered when
+     * the account server advertises the feature (see ConversationMenuConfigurator). Attached
+     * photos/files/voice recordings are uploaded via HTTP File Upload (XEP-0363) first and then
+     * scheduled as OOB messages; location attachments have no upload representation.
      */
     private void scheduleMessageOnServer() {
         if (mediaPreviewAdapter.hasAttachments()) {
-            Toast.makeText(requireContext(), R.string.scheduled_attachments_unsupported, Toast.LENGTH_SHORT).show();
+            if (!canScheduleAttachmentsOnServer()) {
+                Toast.makeText(requireContext(), R.string.scheduled_attachments_unsupported, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            scheduleAttachmentsOnServer();
             return;
         }
         final var text = binding.textinput.getText().toString();
@@ -2882,13 +2889,124 @@ public class ConversationFragment extends XmppFragment
         if (trustKeysIfNeeded(conversation, REQUEST_TRUST_KEYS_TEXT)) {
             return;
         }
+        // "When online" only makes sense for single conversations (a known recipient)
+        final Runnable onWhenOnline =
+                conversation.getMode() == Conversation.MODE_SINGLE
+                        ? () -> performServerScheduleWhenOnline(text)
+                        : null;
         ScheduledMessagesDialog.pickDeliveryTime(
                 requireActivity(),
                 System.currentTimeMillis() / 1000,
+                onWhenOnline,
                 deliverAtUnixSec -> performServerSchedule(deliverAtUnixSec, text));
     }
 
+    /**
+     * Whether attached media can be scheduled: files are uploaded via HTTP File Upload (XEP-0363)
+     * first and the resulting download URL is scheduled as an OOB message, so the account server
+     * must support HTTP Upload.
+     */
+    private boolean canScheduleAttachmentsOnServer() {
+        return conversation != null && conversation.getAccount().httpUploadAvailable();
+    }
+
+    private void scheduleAttachmentsOnServer() {
+        for (final Attachment attachment : mediaPreviewAdapter.getAttachments()) {
+            if (attachment.getType() == Attachment.Type.LOCATION) {
+                Toast.makeText(requireContext(), R.string.scheduled_attachments_unsupported, Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        if (trustKeysIfNeeded(conversation, REQUEST_TRUST_KEYS_ATTACHMENTS)) {
+            return;
+        }
+        // "When online" only makes sense for single conversations (a known recipient)
+        final Runnable onWhenOnline =
+                conversation.getMode() == Conversation.MODE_SINGLE
+                        ? () ->
+                                performAttachmentSchedule(
+                                        System.currentTimeMillis() / 1000,
+                                        ScheduledMessageManager.TRIGGER_ONLINE)
+                        : null;
+        ScheduledMessagesDialog.pickDeliveryTime(
+                requireActivity(),
+                System.currentTimeMillis() / 1000,
+                onWhenOnline,
+                deliverAtUnixSec -> performAttachmentSchedule(deliverAtUnixSec, null));
+    }
+
+    /**
+     * Uploads every pending attachment via HTTP File Upload and schedules the resulting OOB
+     * messages on the server with the chosen delivery time / trigger. Nothing is written to the
+     * local history before actual delivery.
+     */
+    private void performAttachmentSchedule(
+            final long deliverAtUnixSec, @Nullable final String trigger) {
+        final var connection = conversation.getAccount().getXmppConnection();
+        if (connection == null || !conversation.getAccount().isOnlineAndConnected()) {
+            // IQs are silently dropped on unbound streams, so don't even try
+            Toast.makeText(requireContext(), R.string.scheduled_offline, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final var manager = connection.getManager(ScheduledMessageManager.class);
+        final List<Attachment> attachments =
+                new ArrayList<>(mediaPreviewAdapter.getAttachments());
+        final List<ListenableFuture<String>> futures = new ArrayList<>();
+        Toast.makeText(requireContext(), R.string.preparing_file, Toast.LENGTH_LONG).show();
+        for (final Attachment attachment : attachments) {
+            futures.add(
+                    Futures.transformAsync(
+                            requireXmppActivity()
+                                    .xmppConnectionService
+                                    .uploadAttachmentForScheduling(
+                                            conversation,
+                                            attachment.getUri(),
+                                            attachment.getMime()),
+                            uploaded -> manager.scheduleMessage(uploaded, deliverAtUnixSec, trigger),
+                            MoreExecutors.directExecutor()));
+        }
+        Futures.addCallback(
+                Futures.allAsList(futures),
+                new FutureCallback<List<String>>() {
+                    @Override
+                    public void onSuccess(final List<String> serverIds) {
+                        clearScheduledAttachments();
+                        Toast.makeText(requireContext(), R.string.scheduled_success, Toast.LENGTH_SHORT).show();
+                        refreshScheduledQueueButton();
+                    }
+
+                    @Override
+                    public void onFailure(final Throwable throwable) {
+                        clearScheduledAttachments();
+                        ScheduledMessagesDialog.toastError(
+                                requireContext(), throwable, R.string.scheduled_schedule_failed);
+                        refreshScheduledQueueButton();
+                    }
+                },
+                ContextCompat.getMainExecutor(requireContext()));
+    }
+
+    private void clearScheduledAttachments() {
+        mediaPreviewAdapter.clearPreviews();
+        mediaPreviewAdapter.notifyDataSetChanged();
+        toggleInputMethod();
+        messageSent();
+    }
+
     private void performServerSchedule(final long deliverAtUnixSec, final String text) {
+        performServerSchedule(deliverAtUnixSec, text, null);
+    }
+
+    /** Schedules the text with the server trigger "online": delivered on recipient's presence. */
+    private void performServerScheduleWhenOnline(final String text) {
+        performServerSchedule(
+                System.currentTimeMillis() / 1000,
+                text,
+                ScheduledMessageManager.TRIGGER_ONLINE);
+    }
+
+    private void performServerSchedule(
+            final long deliverAtUnixSec, final String text, @Nullable final String trigger) {
         final var connection = conversation.getAccount().getXmppConnection();
         if (connection == null || !conversation.getAccount().isOnlineAndConnected()) {
             // IQs are silently dropped on unbound streams, so don't even try
@@ -2898,7 +3016,7 @@ public class ConversationFragment extends XmppFragment
         final Message message = new Message(conversation, text, conversation.getNextEncryption());
         message.setThread(conversation.getThread());
         final var manager = connection.getManager(ScheduledMessageManager.class);
-        final var future = manager.scheduleMessage(message, deliverAtUnixSec);
+        final var future = manager.scheduleMessage(message, deliverAtUnixSec, trigger);
         Futures.addCallback(
                 future,
                 new FutureCallback<String>() {

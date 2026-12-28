@@ -33,6 +33,37 @@ local MAX_STANZA_SIZE = 256 * 1024;  -- максимум размера сохр
 local store = module:open_store("scheduled_messages");
 local timers = {}; -- timers[user_bare_jid][msg_id] = timer_handle
 
+-- Индекс задач с trigger="online": online_waiters[recipient_bare][user_jid] = { msg_id, ... }.
+-- Позволяет находить задачи по presence получателя, не сканируя очередь всех
+-- пользователей хоста при каждом присутствии.
+local online_waiters = {};
+
+local function add_waiter(recipient_bare, user_jid, msg_id)
+    if not recipient_bare then return; end
+    online_waiters[recipient_bare] = online_waiters[recipient_bare] or {};
+    online_waiters[recipient_bare][user_jid] = online_waiters[recipient_bare][user_jid] or {};
+    table.insert(online_waiters[recipient_bare][user_jid], msg_id);
+end
+
+local function remove_waiter(recipient_bare, user_jid, msg_id)
+    local waiters = recipient_bare and online_waiters[recipient_bare];
+    if not waiters then return; end
+    local ids = waiters[user_jid];
+    if not ids then return; end
+    for i, id in ipairs(ids) do
+        if id == msg_id then
+            table.remove(ids, i);
+            break;
+        end
+    end
+    if not next(ids) then
+        waiters[user_jid] = nil;
+    end
+    if not next(waiters) then
+        online_waiters[recipient_bare] = nil;
+    end
+end
+
 -- Анонсируем фичу в Service Discovery (disco#info); легаси-namespace
 -- оставляем, чтобы старые сборки клиента продолжали её находить
 module:add_feature(XMLNS);
@@ -117,6 +148,12 @@ local function deliver_message(user_jid, msg_id)
     local item = items[msg_id];
     if not item or not item.stanza then
         return;
+    end
+
+    -- Задача с trigger="online" доставляется по presence получателя:
+    -- убираем её из индекса ожидающих
+    if item.trigger == "online" then
+        remove_waiter(jid_bare(item.to), user_jid, msg_id);
     end
 
     -- Парсим ДО удаления из хранилища, чтобы не потерять сообщение при сбое парсинга
@@ -230,22 +267,30 @@ local function handle_schedule(event)
     if not user_jid then return true; end
 
     local schedule_el, req_xmlns = get_child_either_ns(stanza, "schedule");
+    local trigger = schedule_el and schedule_el.attr.trigger;
     local deliver_at = tonumber(schedule_el and schedule_el.attr.deliver_at);
 
-    -- deliver_at: число, не NaN/inf, в будущем, не дальше MAX_HORIZON
-    if not deliver_at or deliver_at ~= deliver_at or deliver_at == math.huge then
-        origin.send(st.error_reply(stanza, "modify", "bad-request", "Invalid deliver_at"));
-        return true;
-    end
+    if trigger == "online" then
+        -- Доставка при появлении получателя в сети: отсчёт времени не нужен,
+        -- запись ждёт available-presence получателя (см. handle_presence)
+        deliver_at = 0;
+    else
+        trigger = nil; -- любое другое значение триггера игнорируем
+        -- deliver_at: число, не NaN/inf, в будущем, не дальше MAX_HORIZON
+        if not deliver_at or deliver_at ~= deliver_at or deliver_at == math.huge then
+            origin.send(st.error_reply(stanza, "modify", "bad-request", "Invalid deliver_at"));
+            return true;
+        end
 
-    local now = os_time();
-    if deliver_at <= now then
-        origin.send(st.error_reply(stanza, "modify", "bad-request", "deliver_at must be in the future"));
-        return true;
-    end
-    if deliver_at - now > MAX_HORIZON then
-        origin.send(st.error_reply(stanza, "modify", "bad-request", "deliver_at is too far in the future"));
-        return true;
+        local now = os_time();
+        if deliver_at <= now then
+            origin.send(st.error_reply(stanza, "modify", "bad-request", "deliver_at must be in the future"));
+            return true;
+        end
+        if deliver_at - now > MAX_HORIZON then
+            origin.send(st.error_reply(stanza, "modify", "bad-request", "deliver_at is too far in the future"));
+            return true;
+        end
     end
 
     -- Принимаем <message> с явным xmlns='jabber:client' или вовсе без xmlns
@@ -316,6 +361,9 @@ local function handle_schedule(event)
         preview = extract_preview(msg_stanza),
         stanza = stanza_str,
     };
+    if trigger then
+        record.trigger = trigger;
+    end
 
     items[msg_id] = record;
     local ok, err = store:set(username, next(items) and items or nil);
@@ -325,7 +373,11 @@ local function handle_schedule(event)
         return true;
     end
 
-    arm_timer(user_jid, msg_id, deliver_at);
+    if trigger == "online" then
+        add_waiter(record.to, user_jid, msg_id);
+    else
+        arm_timer(user_jid, msg_id, deliver_at);
+    end
 
     module:log("info", "Scheduled message %s for %s: preview=%s", msg_id, user_jid,
         record.preview ~= "" and record.preview or "<empty>");
@@ -358,6 +410,9 @@ local function handle_cancel(event)
     end
 
     cancel_timer(user_jid, msg_id);
+    if existing.trigger == "online" then
+        remove_waiter(existing.to, user_jid, msg_id);
+    end
     items[msg_id] = nil;
     store:set(username, next(items) and items or nil);
 
@@ -415,6 +470,9 @@ local function handle_query(event)
             deliver_at = tostring(item.deliver_at),
             preview = item.preview or "",
         });
+        if item.trigger == "online" then
+            item_el.attr.trigger = "online";
+        end
         -- Основной источник данных для клиента — полноценный вложенный <message>
         -- с текстом и медиа; атрибут preview оставлен для обратной совместимости
         local msg_el = build_embedded_message(item.stanza, item.preview);
@@ -438,6 +496,31 @@ end
 module:hook("iq-get/bare/" .. XMLNS .. ":query", handle_query);
 module:hook("iq-get/bare/" .. XMLNS_LEGACY .. ":query", handle_query);
 
+-- Доставка задач с trigger="online": срабатывает на available-presence получателя
+-- (у доступного presence нет атрибута type). Прочие типы presence игнорируем.
+local function handle_presence(event)
+    local stanza = event.stanza;
+    if stanza.attr.type ~= nil then return; end -- интересует только доступный presence (available)
+    local from_bare = jid_bare(stanza.attr.from);
+    if not from_bare then return; end
+    local waiters = online_waiters[from_bare];
+    if not waiters then return; end
+    -- Снимок id до доставки: deliver_message правит индекс online_waiters
+    for user_jid, msg_ids in pairs(waiters) do
+        local ids = {};
+        for _, msg_id in ipairs(msg_ids) do
+            table.insert(ids, msg_id);
+        end
+        for _, msg_id in ipairs(ids) do
+            module:log("debug", "Recipient %s is online: delivering scheduled message %s", from_bare, msg_id);
+            deliver_message(user_jid, msg_id);
+        end
+    end
+    online_waiters[from_bare] = nil;
+end
+module:hook("presence/bare", handle_presence);
+module:hook("presence/host", handle_presence);
+
 -- Восстановление таймеров при загрузке/рестарте модуля
 function module.load()
     if not store.users then
@@ -454,9 +537,14 @@ function module.load()
         -- store:users() не копит пустых пользователей
         if items then
             for msg_id, item in pairs(items) do
-                if type(item) == "table" and item.deliver_at then
-                    arm_timer(user_jid, msg_id, item.deliver_at);
-                    restored = restored + 1;
+                if type(item) == "table" then
+                    if item.trigger == "online" then
+                        -- Таймер не ставим: доставка по presence получателя
+                        add_waiter(jid_bare(item.to), user_jid, msg_id);
+                    elseif item.deliver_at then
+                        arm_timer(user_jid, msg_id, item.deliver_at);
+                        restored = restored + 1;
+                    end
                 end
             end
         end
@@ -475,4 +563,5 @@ function module.unload()
         end
     end
     timers = {};
+    online_waiters = {};
 end

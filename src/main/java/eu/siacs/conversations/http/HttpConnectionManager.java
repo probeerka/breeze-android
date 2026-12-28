@@ -131,6 +131,30 @@ public class HttpConnectionManager extends AbstractConnectionManager {
         }
     }
 
+    /**
+     * Starts an upload whose result is handed to {@code callback} instead of being sent through
+     * the normal pipeline. Used for server-side scheduled media messages: the caller embeds the
+     * resulting download URL into a scheduled OOB stanza (urn:custom:scheduled:1).
+     */
+    public void createNewUploadConnectionForScheduling(
+            final Message message, final HttpUploadConnection.UploadResultCallback callback) {
+        synchronized (this.uploadConnections) {
+            for (HttpUploadConnection connection : this.uploadConnections) {
+                if (connection.getMessage() == message) {
+                    Log.d(
+                            Config.LOGTAG,
+                            message.getConversation().getAccount().getJid().asBareJid()
+                                    + ": upload already in progress");
+                    return;
+                }
+            }
+            final HttpUploadConnection connection =
+                    new HttpUploadConnection(message, this, null, callback);
+            connection.init(false);
+            this.uploadConnections.add(connection);
+        }
+    }
+
     void finishConnection(HttpDownloadConnection connection) {
         synchronized (this.downloadConnections) {
             this.downloadConnections.remove(connection);

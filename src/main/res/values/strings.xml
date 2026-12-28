@@ -1145,7 +1145,9 @@
     <string name="schedule_preset_1h">In 1 hour</string>
     <string name="schedule_preset_today_evening">Today at 20:00</string>
     <string name="schedule_preset_tomorrow_morning">Tomorrow at 09:00</string>
+    <string name="schedule_preset_when_online">When online</string>
     <string name="schedule_preset_custom">Pick date and time…</string>
+    <string name="scheduled_when_online_badge">🟢 When online</string>
     <string name="scheduled_queue_button_desc">Scheduled messages (%d)</string>
     <string name="scheduled_cancel">Cancel sending</string>
     <string name="options">Options</string>

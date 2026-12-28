@@ -12,6 +12,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
@@ -461,6 +462,20 @@ public class ScheduledMessagesDialog {
             final FragmentActivity activity,
             final long initialUnixSec,
             final LongConsumer onTimePicked) {
+        pickDeliveryTime(activity, initialUnixSec, null, onTimePicked);
+    }
+
+    /**
+     * Same as {@link #pickDeliveryTime(FragmentActivity, long, LongConsumer)}, but when
+     * {@code onWhenOnline} is non-null the dialog also offers a "When online" option that
+     * schedules the message with the server trigger {@code "online"} (delivered as soon as the
+     * recipient becomes available). Only meaningful for single conversations.
+     */
+    public static void pickDeliveryTime(
+            final FragmentActivity activity,
+            final long initialUnixSec,
+            @Nullable final Runnable onWhenOnline,
+            final LongConsumer onTimePicked) {
         final Calendar now = Calendar.getInstance();
         final List<String> labels = new ArrayList<>();
         final List<Long> times = new ArrayList<>();
@@ -487,6 +502,12 @@ public class ScheduledMessagesDialog {
         tomorrow.set(Calendar.MILLISECOND, 0);
         labels.add(activity.getString(R.string.schedule_preset_tomorrow_morning));
         times.add(tomorrow.getTimeInMillis() / 1000L);
+        int whenOnlineIndex = -1;
+        if (onWhenOnline != null) {
+            labels.add(activity.getString(R.string.schedule_preset_when_online));
+            times.add(null);
+            whenOnlineIndex = labels.size() - 1;
+        }
         labels.add(activity.getString(R.string.schedule_preset_custom));
         times.add(null);
 
@@ -495,11 +516,15 @@ public class ScheduledMessagesDialog {
                 .setItems(
                         labels.toArray(new CharSequence[0]),
                         (dialog, which) -> {
-                            final Long time = times.get(which);
-                            if (time == null) {
-                                pickCustomDateTime(activity, initialUnixSec, onTimePicked);
+                            if (which == whenOnlineIndex) {
+                                onWhenOnline.run();
                             } else {
-                                acceptTime(activity, time, onTimePicked);
+                                final Long time = times.get(which);
+                                if (time == null) {
+                                    pickCustomDateTime(activity, initialUnixSec, onTimePicked);
+                                } else {
+                                    acceptTime(activity, time, onTimePicked);
+                                }
                             }
                         })
                 .show();

@@ -48,6 +48,9 @@ public class ScheduledMessageManager extends AbstractManager {
 
     public static final String FEATURE = Namespace.SCHEDULED;
 
+    /** Delivery trigger value understood by the server: deliver on recipient's next presence. */
+    public static final String TRIGGER_ONLINE = "online";
+
     /** Mirror of the server-side MAX_HORIZON limit. */
     private static final long MAX_HORIZON_SECONDS = 365L * 24 * 3600;
 
@@ -117,12 +120,16 @@ public class ScheduledMessageManager extends AbstractManager {
         @Nullable
         public final String messageXml;
 
+        /** Server-reported delivery trigger ({@link #TRIGGER_ONLINE}), or null for time-based. */
+        @Nullable
+        public final String trigger;
+
         public ScheduledEntry(
                 final String id,
                 final Jid to,
                 final long deliverAtUnixSec,
                 final String preview) {
-            this(id, to, deliverAtUnixSec, preview, null, null, null);
+            this(id, to, deliverAtUnixSec, preview, null, null, null, null);
         }
 
         public ScheduledEntry(
@@ -133,6 +140,18 @@ public class ScheduledMessageManager extends AbstractManager {
                 @Nullable final String body,
                 @Nullable final String oobUrl,
                 @Nullable final String messageXml) {
+            this(id, to, deliverAtUnixSec, preview, body, oobUrl, messageXml, null);
+        }
+
+        public ScheduledEntry(
+                final String id,
+                final Jid to,
+                final long deliverAtUnixSec,
+                final String preview,
+                @Nullable final String body,
+                @Nullable final String oobUrl,
+                @Nullable final String messageXml,
+                @Nullable final String trigger) {
             this.id = id;
             this.to = to;
             this.deliverAtUnixSec = deliverAtUnixSec;
@@ -140,6 +159,12 @@ public class ScheduledMessageManager extends AbstractManager {
             this.body = body;
             this.oobUrl = oobUrl;
             this.messageXml = messageXml;
+            this.trigger = trigger;
+        }
+
+        /** True when the server delivers this entry on the recipient's next available presence. */
+        public boolean isWhenOnline() {
+            return TRIGGER_ONLINE.equals(trigger);
         }
     }
 
@@ -153,19 +178,40 @@ public class ScheduledMessageManager extends AbstractManager {
      */
     public ListenableFuture<String> scheduleMessage(
             final Message message, final long deliverAtUnixSec) {
-        if (message.isFileOrImage()) {
+        return scheduleMessage(message, deliverAtUnixSec, null);
+    }
+
+    /**
+     * Hand a message to the server for delayed delivery.
+     *
+     * @param message          transient message entity carrying plaintext body and encryption
+     * @param deliverAtUnixSec absolute delivery time in unix seconds; ignored when {@code trigger}
+     *                         is {@link #TRIGGER_ONLINE}
+     * @param trigger          optional delivery trigger; {@link #TRIGGER_ONLINE} defers delivery
+     *                         until the recipient's next available presence
+     * @return future completing with the server-assigned id of the scheduled message
+     */
+    public ListenableFuture<String> scheduleMessage(
+            final Message message,
+            final long deliverAtUnixSec,
+            @Nullable final String trigger) {
+        // Local files cannot be scheduled (they would need uploading first); a message that
+        // already carries a remote URL (HTTP File Upload result) is scheduled as an OOB stanza
+        if (message.isFileOrImage() && !message.hasFileOnRemoteHost()) {
             return Futures.immediateFailedFuture(
                     new ScheduledException(ErrorType.BAD_REQUEST, "attachments cannot be scheduled"));
         }
-        final long now = System.currentTimeMillis() / 1000;
-        if (deliverAtUnixSec <= now) {
-            return Futures.immediateFailedFuture(
-                    new ScheduledException(ErrorType.BAD_REQUEST, "delivery time must be in the future"));
-        }
-        if (deliverAtUnixSec > now + MAX_HORIZON_SECONDS) {
-            return Futures.immediateFailedFuture(
-                    new ScheduledException(
-                            ErrorType.BAD_REQUEST, "delivery time is too far in the future"));
+        if (!TRIGGER_ONLINE.equals(trigger)) {
+            final long now = System.currentTimeMillis() / 1000;
+            if (deliverAtUnixSec <= now) {
+                return Futures.immediateFailedFuture(
+                        new ScheduledException(ErrorType.BAD_REQUEST, "delivery time must be in the future"));
+            }
+            if (deliverAtUnixSec > now + MAX_HORIZON_SECONDS) {
+                return Futures.immediateFailedFuture(
+                        new ScheduledException(
+                                ErrorType.BAD_REQUEST, "delivery time is too far in the future"));
+            }
         }
         // Mirror what XmppConnectionService.sendMessage does before generating a packet: the
         // server rejects a stored <message> without a usable 'to' attribute
@@ -180,7 +226,7 @@ public class ScheduledMessageManager extends AbstractManager {
         cachePreview(message.getUuid(), message.getRawBody(), message.getEncryption());
         return Futures.transformAsync(
                 buildPacket(message),
-                packet -> sendWithRetry(message, packet, deliverAtUnixSec, 0),
+                packet -> sendWithRetry(message, packet, deliverAtUnixSec, trigger, 0),
                 MoreExecutors.directExecutor());
     }
 
@@ -345,6 +391,7 @@ public class ScheduledMessageManager extends AbstractManager {
             final Message message,
             final im.conversations.android.xmpp.model.stanza.Message packet,
             final long deliverAtUnixSec,
+            @Nullable final String trigger,
             final int attempt) {
         final var recipient = packet.getTo();
         if (recipient == null) {
@@ -370,7 +417,11 @@ public class ScheduledMessageManager extends AbstractManager {
         iq.setTo(getAccount().getJid().asBareJid());
         iq.setFrom(getAccount().getJid());
         final var schedule = iq.addExtension(new Schedule());
-        schedule.setDeliverAt(deliverAtUnixSec);
+        if (TRIGGER_ONLINE.equals(trigger)) {
+            schedule.setTrigger(TRIGGER_ONLINE);
+        } else {
+            schedule.setDeliverAt(deliverAtUnixSec);
+        }
         schedule.addChild(packet);
         final var future =
                 Futures.transform(
@@ -407,7 +458,11 @@ public class ScheduledMessageManager extends AbstractManager {
                                 buildPacket(message),
                                 retryPacket ->
                                         sendWithRetry(
-                                                message, retryPacket, deliverAtUnixSec, attempt + 1),
+                                                message,
+                                                retryPacket,
+                                                deliverAtUnixSec,
+                                                trigger,
+                                                attempt + 1),
                                 MoreExecutors.directExecutor());
                     }
                     return Futures.immediateFailedFuture(mapError(throwable));
@@ -464,7 +519,8 @@ public class ScheduledMessageManager extends AbstractManager {
                 preview,
                 body,
                 oobUrl,
-                messageXml);
+                messageXml,
+                item.getTrigger());
     }
 
     /** Full plaintext cached at scheduling time, or null when not cached. */

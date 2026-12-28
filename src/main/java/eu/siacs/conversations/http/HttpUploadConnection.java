@@ -47,12 +47,32 @@ public class HttpUploadConnection
     private Call mostRecentCall;
     private ListenableFuture<HttpUploadManager.Slot> slotFuture;
     private Runnable cb;
+    /** Non-null for uploads started on behalf of server-side scheduling: the result is handed
+     *  back to the caller instead of being sent through the normal pipeline. */
+    @Nullable
+    private final UploadResultCallback scheduleCallback;
 
     public HttpUploadConnection(final Message message, final HttpConnectionManager httpConnectionManager, final Runnable cb) {
+        this(message, httpConnectionManager, cb, null);
+    }
+
+    public HttpUploadConnection(
+            final Message message,
+            final HttpConnectionManager httpConnectionManager,
+            @Nullable final Runnable cb,
+            @Nullable final UploadResultCallback scheduleCallback) {
         this.message = message;
         this.mHttpConnectionManager = httpConnectionManager;
         this.mXmppConnectionService = httpConnectionManager.getXmppConnectionService();
         this.cb = cb;
+        this.scheduleCallback = scheduleCallback;
+    }
+
+    /** Result callback for schedule-mode uploads; nothing is persisted or sent by the connection. */
+    public interface UploadResultCallback {
+        void onUploaded(String downloadUrl);
+
+        void onFailed(String errorMessage);
     }
 
     @Override
@@ -100,6 +120,10 @@ public class HttpUploadConnection
         final boolean cancelled =
                 (call != null && call.isCanceled())
                         || (slotFuture != null && slotFuture.isCancelled());
+        if (scheduleCallback != null) {
+            scheduleCallback.onFailed(cancelled ? "cancelled" : errorMessage);
+            return;
+        }
         mXmppConnectionService.markMessage(
                 message,
                 Message.STATUS_SEND_FAILED,
@@ -160,7 +184,9 @@ public class HttpUploadConnection
                 },
                 MoreExecutors.directExecutor());
         message.setTransferable(this);
-        mXmppConnectionService.markMessage(message, Message.STATUS_UNSEND);
+        if (scheduleCallback == null) {
+            mXmppConnectionService.markMessage(message, Message.STATUS_UNSEND);
+        }
     }
 
     private void upload() {
@@ -197,6 +223,17 @@ public class HttpUploadConnection
                                 get = slot.get.toString();
                             }
                             mXmppConnectionService.getFileBackend().updateFileParams(message, get);
+                            if (scheduleCallback != null) {
+                                // Schedule mode: hand the download URL back to the caller, which
+                                // embeds it into a scheduled OOB <message/>; send/persist nothing
+                                finish();
+                                if (!message.isPrivateMessage()) {
+                                    message.setCounterpart(
+                                            message.getConversation().getAddress().asBareJid());
+                                }
+                                scheduleCallback.onUploaded(get);
+                                return;
+                            }
                             mXmppConnectionService.updateMessage(message);
                             mXmppConnectionService.getFileBackend().updateMediaScanner(file);
                             finish();

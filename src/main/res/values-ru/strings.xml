@@ -1221,7 +1221,9 @@
     <string name="schedule_preset_1h">Через 1 час</string>
     <string name="schedule_preset_today_evening">Сегодня в 20:00</string>
     <string name="schedule_preset_tomorrow_morning">Завтра в 09:00</string>
+    <string name="schedule_preset_when_online">Когда появится в сети</string>
     <string name="schedule_preset_custom">Выбрать дату и время…</string>
+    <string name="scheduled_when_online_badge">🟢 Когда появится в сети</string>
     <string name="scheduled_queue_button_desc">Запланированные сообщения (%d)</string>
     <string name="scheduled_cancel">Отменить отправку</string>
 </resources>
