@@ -27,7 +27,6 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.icu.util.Calendar;
-import android.icu.util.TimeZone;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -1051,9 +1050,10 @@ public class ConversationFragment extends XmppFragment
 
     /**
      * Whether there is something to send right now (typed text or an attached photo/video/file/
-     * voice/location). When true, a long-press on the send button offers the one-shot "vibrate
-     * only" action for the whole batch. When false (empty input and no attachments) the button is
-     * in attachment/microphone selection mode and the standard context menu is kept.
+     * voice/location). When true, a long-press on the send button offers the alternative
+     * delivery modes (silent send / schedule) for the whole batch. When false (empty input and
+     * no attachments) the button is in attachment/microphone selection mode and the standard
+     * context menu is kept.
      */
     private boolean hasSendableContent() {
         if (mediaPreviewAdapter != null && mediaPreviewAdapter.hasAttachments()) {
@@ -1065,19 +1065,46 @@ public class ConversationFragment extends XmppFragment
     }
 
     /**
-     * Long-press menu on the send button: sends the current content (text message or the whole
-     * attachment batch, including photos/videos/files/voice recordings/locations) once with
-     * {@code <notify mode="vibrate"/>} without touching the conversation's persistent toggle.
+     * Long-press menu on the send button: alternative delivery modes for the current content
+     * (text message or the whole attachment batch, including photos/videos/files/voice
+     * recordings/locations). Sends once with {@code <notify mode="vibrate"/>} without touching
+     * the conversation's persistent toggle, or schedules the send server-side
+     * (urn:custom:scheduled) so the message is delivered even while the device is offline;
+     * the schedule entry is only offered when the account server advertises the feature.
      */
-    private void showSendOnceVibrateMenu(final View anchor) {
+    private void showSendOptionsMenu(final View anchor) {
         final PopupMenu popup = new PopupMenu(requireContext(), anchor);
         popup.getMenu().add(0, 1, 0, R.string.send_with_vibrate_only);
+        if (canScheduleOnServer()) {
+            popup.getMenu().add(0, 2, 1, R.string.schedule_message);
+        }
         popup.setOnMenuItemClickListener((item) -> {
-            mSendOnceWithVibrate = true;
-            sendMessage();
-            return true;
+            switch (item.getItemId()) {
+                case 1: // one-shot silent delivery via <notify mode="vibrate"/>
+                    mSendOnceWithVibrate = true;
+                    sendMessage();
+                    return true;
+                case 2: // server-side scheduling: delivery survives the device being offline
+                    scheduleMessageOnServer();
+                    return true;
+                default:
+                    return false;
+            }
         });
         popup.show();
+    }
+
+    /**
+     * Whether the account server advertises support for server-side scheduled messages
+     * (urn:custom:scheduled); mirrors the visibility check for the scheduling menu items.
+     */
+    private boolean canScheduleOnServer() {
+        if (conversation == null) {
+            return false;
+        }
+        final var connection = conversation.getAccount().getXmppConnection();
+        return connection != null
+                && connection.getManager(ScheduledMessageManager.class).hasFeature();
     }
 
     private void updateVibrateToggleButton() {
@@ -1590,11 +1617,7 @@ public class ConversationFragment extends XmppFragment
             ConversationMenuConfigurator.configureEncryptionMenu(conversation, menu);
             final MenuItem menuScheduledMessages = menu.findItem(R.id.action_scheduled_messages);
             if (menuScheduledMessages != null) {
-                final var scheduledConnection = conversation.getAccount().getXmppConnection();
-                menuScheduledMessages.setVisible(
-                        scheduledConnection != null
-                                && scheduledConnection.getManager(ScheduledMessageManager.class)
-                                        .hasFeature());
+                menuScheduledMessages.setVisible(canScheduleOnServer());
             }
             if (conversation.getBooleanAttribute(Conversation.ATTRIBUTE_PINNED_ON_TOP, false)) {
                 menuTogglePinned.setTitle(R.string.remove_from_favorites);
@@ -1626,11 +1649,11 @@ public class ConversationFragment extends XmppFragment
             }
         });
         binding.textSendButton.setOnLongClickListener((v) -> {
-            // Offer the one-shot "vibrate only" action whenever there is text or attachments to
-            // send; otherwise (empty input, no attachments) fall through to the existing
-            // attachment-selection context menu.
+            // Offer the alternative delivery modes (silent send / schedule) whenever there is
+            // text or attachments to send; otherwise (empty input, no attachments) fall through
+            // to the existing attachment-selection context menu.
             if (hasSendableContent()) {
-                showSendOnceVibrateMenu(v);
+                showSendOptionsMenu(v);
                 return true;
             }
             return false;
@@ -2679,9 +2702,6 @@ public class ConversationFragment extends XmppFragment
             case R.id.attach_subject:
                 binding.textinputSubject.setVisibility(binding.textinputSubject.getVisibility() == View.GONE ? View.VISIBLE : View.GONE);
                 return true;
-            case R.id.attach_schedule:
-                scheduleMessage();
-                return true;
             case R.id.attach_schedule_server:
                 scheduleMessageOnServer();
                 return true;
@@ -2846,40 +2866,6 @@ public class ConversationFragment extends XmppFragment
         final Intent intent = new Intent(getActivity(), SearchActivity.class);
         intent.putExtra(SearchActivity.EXTRA_CONVERSATION_UUID, conversation.getUuid());
         startActivity(intent);
-    }
-
-    private void scheduleMessage() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-            final var datePicker = com.google.android.material.datepicker.MaterialDatePicker.Builder.datePicker()
-                .setTitleText("Schedule Message")
-                .setSelection(com.google.android.material.datepicker.MaterialDatePicker.todayInUtcMilliseconds())
-                .setCalendarConstraints(
-                    new com.google.android.material.datepicker.CalendarConstraints.Builder()
-                        .setStart(com.google.android.material.datepicker.MaterialDatePicker.todayInUtcMilliseconds())
-                        .build()
-                 )
-                .build();
-            datePicker.addOnPositiveButtonClickListener((date) -> {
-                final Calendar now = Calendar.getInstance();
-                final var timePicker = new com.google.android.material.timepicker.MaterialTimePicker.Builder()
-                    .setTitleText("Schedule Message")
-                    .setHour(now.get(Calendar.HOUR_OF_DAY))
-                    .setMinute(now.get(Calendar.MINUTE))
-                    .setTimeFormat(android.text.format.DateFormat.is24HourFormat(requireXmppActivity()) ? com.google.android.material.timepicker.TimeFormat.CLOCK_24H : com.google.android.material.timepicker.TimeFormat.CLOCK_12H)
-                    .build();
-                timePicker.addOnPositiveButtonClickListener((v2) -> {
-                        final var dateCal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
-                        dateCal.setTimeInMillis(date);
-                        final var time = Calendar.getInstance();
-                        time.set(dateCal.get(Calendar.YEAR), dateCal.get(Calendar.MONTH), dateCal.get(Calendar.DAY_OF_MONTH), timePicker.getHour(), timePicker.getMinute(), 0);
-                        final long timestamp = time.getTimeInMillis();
-                        sendMessage(timestamp);
-                        Log.d(Config.LOGTAG, conversation.getAccount().getJid().asBareJid() + ": scheduled message for " + timestamp);
-                    });
-                timePicker.show(requireXmppActivity().getSupportFragmentManager(), "schedulMessageTime");
-            });
-            datePicker.show(requireXmppActivity().getSupportFragmentManager(), "schedulMessageDate");
-        }
     }
 
     /**

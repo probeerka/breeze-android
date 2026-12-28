@@ -64,12 +64,6 @@
                 android:orderInCategory="2" />
 
             <item
-                android:id="@+id/attach_schedule"
-                android:icon="@drawable/schedule_message"
-                android:title="@string/schedule_message"
-                android:orderInCategory="3" />
-
-            <item
                 android:id="@+id/attach_schedule_server"
                 android:icon="@drawable/schedule_message"
                 android:title="@string/schedule_on_server"
