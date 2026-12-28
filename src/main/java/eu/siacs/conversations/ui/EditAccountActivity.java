@@ -114,6 +114,7 @@ import eu.siacs.conversations.xmpp.manager.MessageArchiveManager;
 import eu.siacs.conversations.xmpp.manager.PepManager;
 import eu.siacs.conversations.xmpp.manager.PresenceManager;
 import eu.siacs.conversations.xmpp.manager.RegistrationManager;
+import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager;
 import im.conversations.android.xmpp.model.data.Data;
 import im.conversations.android.xmpp.model.mam.Preferences;
 import im.conversations.android.xmpp.model.stanza.Presence;
@@ -1402,6 +1403,11 @@ public class EditAccountActivity extends OmemoActivity
                 this.binding.serverInfoMam.setText(R.string.server_info_available);
             } else {
                 this.binding.serverInfoMam.setText(R.string.server_info_unavailable);
+            }
+            if (connection.getManager(ScheduledMessageManager.class).hasFeature()) {
+                this.binding.serverInfoScheduledMessages.setText(R.string.server_info_available);
+            } else {
+                this.binding.serverInfoScheduledMessages.setText(R.string.server_info_unavailable);
             }
             if (features.csi()) {
                 this.binding.serverInfoCsi.setText(R.string.server_info_available);

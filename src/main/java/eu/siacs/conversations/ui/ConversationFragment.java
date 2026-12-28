@@ -1069,7 +1069,7 @@ public class ConversationFragment extends XmppFragment
      * (text message or the whole attachment batch, including photos/videos/files/voice
      * recordings/locations). Sends once with {@code <notify mode="vibrate"/>} without touching
      * the conversation's persistent toggle, or schedules the send server-side
-     * (urn:custom:scheduled) so the message is delivered even while the device is offline;
+     * (urn:custom:scheduled:1) so the message is delivered even while the device is offline;
      * the schedule entry is only offered when the account server advertises the feature.
      */
     private void showSendOptionsMenu(final View anchor) {
@@ -1096,7 +1096,7 @@ public class ConversationFragment extends XmppFragment
 
     /**
      * Whether the account server advertises support for server-side scheduled messages
-     * (urn:custom:scheduled); mirrors the visibility check for the scheduling menu items.
+     * (urn:custom:scheduled:1); mirrors the visibility check for the scheduling menu items.
      */
     private boolean canScheduleOnServer() {
         if (conversation == null) {
@@ -2876,7 +2876,7 @@ public class ConversationFragment extends XmppFragment
     }
 
     /**
-     * Schedules the current text input on the server via urn:custom:scheduled. Only offered when
+     * Schedules the current text input on the server via urn:custom:scheduled:1. Only offered when
      * the account server advertises the feature (see ConversationMenuConfigurator).
      */
     private void scheduleMessageOnServer() {

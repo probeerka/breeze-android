@@ -8,7 +8,7 @@ import im.conversations.android.xmpp.model.Extension;
  * response element confirming storage of a scheduled message.
  *
  * <pre>
- * &lt;schedule xmlns="urn:custom:scheduled" deliver_at="1234567890"&gt;
+ * &lt;schedule xmlns="urn:custom:scheduled:1" deliver_at="1234567890"&gt;
  *   &lt;message xmlns="jabber:client" to="..." id="..."&gt;...&lt;/message&gt;
  * &lt;/schedule&gt;
  * </pre>

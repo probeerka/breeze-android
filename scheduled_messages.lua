@@ -1,5 +1,7 @@
 -- mod_scheduled_messages.lua
--- Поддержка отложенных сообщений (xmlns="urn:custom:scheduled")
+-- XEP-0901: Scheduled Message Delivery
+-- Отложенная серверная доставка сообщений (xmlns="urn:custom:scheduled:1";
+-- легаси "urn:custom:scheduled" поддерживается для старых сборок клиента)
 --
 -- Установка: скопировать в каталог модулей Prosody (например,
 -- /usr/lib/prosody/modules/ или custom_plugins) и включить
@@ -13,7 +15,10 @@ local xml = require "util.xml";
 local uuid_gen = require "util.uuid".generate;
 local os_time = os.time;
 
-local XMLNS = "urn:custom:scheduled";
+local MODULE_VERSION = "1.0.0";
+local XMLNS = "urn:custom:scheduled:1";
+-- Обратная совместимость со старыми сборками APK (до версионирования)
+local XMLNS_LEGACY = "urn:custom:scheduled";
 local OMEMO_XMLNS = "eu.siacs.conversations.axolotl";
 local PGP_XMLNS = "jabber:x:encrypted";
 
@@ -28,8 +33,12 @@ local MAX_STANZA_SIZE = 256 * 1024;  -- максимум размера сохр
 local store = module:open_store("scheduled_messages");
 local timers = {}; -- timers[user_bare_jid][msg_id] = timer_handle
 
--- Анонсируем фичу в Service Discovery (disco#info)
+-- Анонсируем фичу в Service Discovery (disco#info); легаси-namespace
+-- оставляем, чтобы старые сборки клиента продолжали её находить
 module:add_feature(XMLNS);
+module:add_feature(XMLNS_LEGACY);
+
+module:log("info", "Loaded mod_scheduled_messages v%s (%s)", MODULE_VERSION, XMLNS);
 
 local function extract_preview(msg_stanza)
     if msg_stanza:get_child("encrypted", OMEMO_XMLNS) then
@@ -188,13 +197,27 @@ local function check_auth(event)
     return from_bare, username;
 end
 
+-- Ищет дочерний элемент в версионированном или легаси namespace и возвращает
+-- его вместе с фактическим xmlns запроса — ответ отправляем тем же namespace
+local function get_child_either_ns(stanza, name)
+    local el = stanza:get_child(name, XMLNS);
+    if el then
+        return el, XMLNS;
+    end
+    el = stanza:get_child(name, XMLNS_LEGACY);
+    if el then
+        return el, XMLNS_LEGACY;
+    end
+    return nil, nil;
+end
+
 -- 1 & 3. Обработка IQ SET: <schedule> и <cancel>
-module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
+local function handle_schedule(event)
     local origin, stanza = event.origin, event.stanza;
     local user_jid, username = check_auth(event);
     if not user_jid then return true; end
 
-    local schedule_el = stanza:get_child("schedule", XMLNS);
+    local schedule_el, req_xmlns = get_child_either_ns(stanza, "schedule");
     local deliver_at = tonumber(schedule_el and schedule_el.attr.deliver_at);
 
     -- deliver_at: число, не NaN/inf, в будущем, не дальше MAX_HORIZON
@@ -214,7 +237,7 @@ module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
     end
 
     -- Принимаем <message> с явным xmlns='jabber:client' или вовсе без xmlns
-    -- (унаследованный urn:custom:scheduled), но не произвольные namespace
+    -- (унаследованный от <schedule>), но не произвольные namespace
     local msg_stanza = schedule_el:get_child("message", "jabber:client");
     if not msg_stanza then
         local fallback = schedule_el:get_child("message");
@@ -295,17 +318,19 @@ module:hook("iq-set/bare/" .. XMLNS .. ":schedule", function(event)
     module:log("info", "Scheduled message %s for %s: preview=%s", msg_id, user_jid,
         record.preview ~= "" and record.preview or "<empty>");
 
-    local reply = st.reply(stanza):tag("schedule", { xmlns = XMLNS, id = msg_id }):up();
+    local reply = st.reply(stanza):tag("schedule", { xmlns = req_xmlns, id = msg_id }):up();
     origin.send(reply);
     return true;
-end);
+end
+module:hook("iq-set/bare/" .. XMLNS .. ":schedule", handle_schedule);
+module:hook("iq-set/bare/" .. XMLNS_LEGACY .. ":schedule", handle_schedule);
 
-module:hook("iq-set/bare/" .. XMLNS .. ":cancel", function(event)
+local function handle_cancel(event)
     local origin, stanza = event.origin, event.stanza;
     local user_jid, username = check_auth(event);
     if not user_jid then return true; end
 
-    local cancel_el = stanza:get_child("cancel", XMLNS);
+    local cancel_el = get_child_either_ns(stanza, "cancel");
     local msg_id = cancel_el and cancel_el.attr.id;
 
     if not msg_id or msg_id == "" then
@@ -326,15 +351,17 @@ module:hook("iq-set/bare/" .. XMLNS .. ":cancel", function(event)
 
     origin.send(st.reply(stanza));
     return true;
-end);
+end
+module:hook("iq-set/bare/" .. XMLNS .. ":cancel", handle_cancel);
+module:hook("iq-set/bare/" .. XMLNS_LEGACY .. ":cancel", handle_cancel);
 
 -- 2. Обработка IQ GET: <query>
-module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
+local function handle_query(event)
     local origin, stanza = event.origin, event.stanza;
     local user_jid, username = check_auth(event);
     if not user_jid then return true; end
 
-    local query_el = stanza:get_child("query", XMLNS);
+    local query_el, req_xmlns = get_child_either_ns(stanza, "query");
     -- Опциональный фильтр по собеседнику: атрибут 'to' (новый экран),
     -- для обратной совместимости поддерживается и старый 'jid'
     local filter_to = query_el and (query_el.attr.to or query_el.attr.jid);
@@ -345,7 +372,7 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
     -- st.reply():tag() возвращает дочерний элемент (query), а не iq;
     -- отправлять клиенту нужно именно iq, поэтому держим их отдельно
     local reply = st.reply(stanza);
-    local query = reply:tag("query", { xmlns = XMLNS });
+    local query = reply:tag("query", { xmlns = req_xmlns });
     local stored_items = store:get(username);
     local items = stored_items or {};
 
@@ -395,7 +422,9 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
 
     origin.send(reply);
     return true;
-end);
+end
+module:hook("iq-get/bare/" .. XMLNS .. ":query", handle_query);
+module:hook("iq-get/bare/" .. XMLNS_LEGACY .. ":query", handle_query);
 
 -- Восстановление таймеров при загрузке/рестарте модуля
 function module.load()

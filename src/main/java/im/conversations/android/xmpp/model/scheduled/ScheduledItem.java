@@ -11,7 +11,7 @@ import im.conversations.android.xmpp.model.Extension;
  * A single stored scheduled message as returned inside a {@link ScheduledQuery} response.
  *
  * <pre>
- * &lt;item xmlns="urn:custom:scheduled" id="..." to="..." deliver_at="..." preview="..."&gt;
+ * &lt;item xmlns="urn:custom:scheduled:1" id="..." to="..." deliver_at="..." preview="..."&gt;
  *   &lt;message xmlns="jabber:client"&gt;...&lt;/message&gt;
  * &lt;/item&gt;
  * </pre>

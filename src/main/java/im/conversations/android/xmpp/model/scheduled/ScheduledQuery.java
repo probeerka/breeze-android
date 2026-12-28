@@ -8,8 +8,8 @@ import im.conversations.android.xmpp.model.Extension;
  * Query element listing stored scheduled messages, optionally filtered by recipient.
  *
  * <pre>
- * &lt;query xmlns="urn:custom:scheduled" jid="recipient@example.com"/&gt;
- * &lt;query xmlns="urn:custom:scheduled" to="recipient@example.com"/&gt;
+ * &lt;query xmlns="urn:custom:scheduled:1" jid="recipient@example.com"/&gt;
+ * &lt;query xmlns="urn:custom:scheduled:1" to="recipient@example.com"/&gt;
  * </pre>
  */
 @XmlElement(name = "query")

@@ -210,6 +210,7 @@
     <string name="server_info_bind2">XEP-0386: Bind 2</string>
     <string name="server_info_sasl2">XEP-0388: Extensible SASL Profile</string>
     <string name="server_info_push">XEP-0357: Push</string>
+    <string name="server_info_scheduled_messages">Scheduled Messages (XEP-0901 v1)</string>
     <string name="server_info_available">available</string>
     <string name="server_info_unavailable">unavailable</string>
     <string name="missing_public_keys">Missing public key announcements</string>

@@ -34,7 +34,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Client-side counterpart of the server module advertising {@code urn:custom:scheduled}.
+ * Client-side counterpart of the server module advertising {@code urn:custom:scheduled:1}.
  *
  * <p>Schedules messages for server-side delivery by embedding a fully generated (and possibly
  * encrypted) {@code <message/>} stanza into a {@code <schedule/>} IQ addressed to the account's

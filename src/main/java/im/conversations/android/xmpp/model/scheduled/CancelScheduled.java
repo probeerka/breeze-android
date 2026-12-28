@@ -7,7 +7,7 @@ import im.conversations.android.xmpp.model.Extension;
  * Element asking the server to drop a previously stored scheduled message.
  *
  * <pre>
- * &lt;cancel xmlns="urn:custom:scheduled" id="server-uuid"/&gt;
+ * &lt;cancel xmlns="urn:custom:scheduled:1" id="server-uuid"/&gt;
  * </pre>
  */
 @XmlElement(name = "cancel")
