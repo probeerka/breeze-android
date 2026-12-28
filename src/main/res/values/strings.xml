@@ -1139,6 +1139,7 @@
     <string name="scheduled_messages_hint">Scheduled messages will be delivered at the set time</string>
     <string name="scheduled_send_now">Send now</string>
     <string name="scheduled_reschedule">Reschedule</string>
+    <string name="scheduled_edit_text">Edit text</string>
     <string name="scheduled_cancel">Cancel sending</string>
     <string name="options">Options</string>
     <string name="allow_private_messages">Allow private messages</string>

@@ -1,11 +1,18 @@
 package eu.siacs.conversations.ui;
 
+import android.content.DialogInterface;
 import android.os.Bundle;
+import android.util.Log;
+import android.util.Xml;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import com.google.android.material.datepicker.MaterialDatePicker;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -13,6 +20,7 @@ import com.google.android.material.timepicker.MaterialTimePicker;
 import com.google.common.base.Strings;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
+import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Conversation;
@@ -23,6 +31,10 @@ import eu.siacs.conversations.ui.util.ListViewUtils;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager.ScheduledEntry;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
@@ -67,17 +79,53 @@ public class ScheduledMessagesActivity extends XmppActivity {
         this.scheduledMessagesList = findViewById(R.id.scheduled_messages_list);
         this.progress = findViewById(R.id.progress);
         this.emptyView = findViewById(R.id.empty_view);
-        // read-only screen: a long press opens the action menu instead of starting multi selection
+        // read-only screen: taps and long presses open the action menu instead of
+        // starting multi selection; wired per row in getView below
         this.messageAdapter =
                 new MessageAdapter(this, messages) {
                     @Override
                     public void startSelection(final Message message) {
-                        showActions(message);
+                        final ScheduledEntry entry =
+                                message == null ? null : entriesByUuid.get(message.getUuid());
+                        if (entry != null) {
+                            showEntryActionsDialog(entry);
+                        }
+                    }
+
+                    @NonNull
+                    @Override
+                    public View getView(
+                            final int position,
+                            final View convertView,
+                            final @NonNull ViewGroup parent) {
+                        final View view = super.getView(position, convertView, parent);
+                        final Message message = getItem(position);
+                        final ScheduledEntry entry =
+                                message == null ? null : entriesByUuid.get(message.getUuid());
+                        if (entry != null) {
+                            // Replace the adapters own listeners so a tap or long press
+                            // anywhere on the row (bubble, body, margins) opens the actions
+                            final View.OnClickListener clickListener =
+                                    v -> showEntryActionsDialog(entry);
+                            final View.OnLongClickListener longClickListener =
+                                    v -> {
+                                        showEntryActionsDialog(entry);
+                                        return true;
+                                    };
+                            view.setOnClickListener(clickListener);
+                            view.setOnLongClickListener(longClickListener);
+                            for (final int id : new int[] {R.id.message_box, R.id.message_body}) {
+                                final View inner = view.findViewById(id);
+                                if (inner != null) {
+                                    inner.setOnClickListener(clickListener);
+                                    inner.setOnLongClickListener(longClickListener);
+                                }
+                            }
+                        }
+                        return view;
                     }
                 };
         this.scheduledMessagesList.setAdapter(messageAdapter);
-        this.scheduledMessagesList.setOnItemClickListener(
-                (parent, view, position, id) -> showActions(messages.get(position)));
     }
 
     @Override
@@ -203,27 +251,78 @@ public class ScheduledMessagesActivity extends XmppActivity {
 
     /**
      * Builds an in-memory representation of a scheduled entry for rendering. The message is never
-     * written to the database: it only exists as long as this screen shows the queue.
+     * written to the database: it only exists as long as this screen shows the queue. It is
+     * rendered as plain unencrypted text so that the body TextView is always shown.
      */
     private Message toVirtualMessage(final ScheduledEntry entry) {
-        String body = entry.body;
-        if (Strings.isNullOrEmpty(body)) {
-            body = entry.preview;
+        final String text = resolveText(entry);
+        if (Strings.isNullOrEmpty(text)) {
+            return null;
         }
-        if (Strings.isNullOrEmpty(body) && !Strings.isNullOrEmpty(entry.oobUrl)) {
-            body = entry.oobUrl;
+        final Message message =
+                new Message(conversation, text, Message.ENCRYPTION_NONE, Message.STATUS_WAITING);
+        message.setEncryption(Message.ENCRYPTION_NONE);
+        message.setBody(text);
+        message.setTime(entry.deliverAtUnixSec * 1000L);
+        message.setThread(conversation.getThread());
+        // Only attach attachment params when there actually is an OOB URL: otherwise the
+        // adapter would treat the message as a file and hide the text body
+        if (!Strings.isNullOrEmpty(entry.oobUrl)) {
+            final Message.FileParams fileParams = new Message.FileParams();
+            fileParams.url = entry.oobUrl;
+            message.setFileParams(fileParams);
+            message.setOob(true);
         }
-        if (Strings.isNullOrEmpty(body)) {
+        return message;
+    }
+
+    /** Text of a scheduled entry: body, then the embedded message XML, then preview, then OOB URL. */
+    private String resolveText(final ScheduledEntry entry) {
+        String text = entry.body;
+        if (text == null) {
+            text = extractBodyFromMessageXml(entry.messageXml);
+        }
+        if (Strings.isNullOrEmpty(text)) {
+            text = entry.preview;
+        }
+        if (Strings.isNullOrEmpty(text) && !Strings.isNullOrEmpty(entry.oobUrl)) {
+            text = entry.oobUrl;
+        }
+        return text;
+    }
+
+    /** Extracts the {@code <body>} text out of a serialized {@code <message/>} stanza. */
+    private static String extractBodyFromMessageXml(final String messageXml) {
+        if (Strings.isNullOrEmpty(messageXml)) {
+            return null;
+        }
+        try {
+            final XmlPullParser parser = Xml.newPullParser();
+            parser.setInput(new StringReader(messageXml));
+            int eventType = parser.getEventType();
+            while (eventType != XmlPullParser.END_DOCUMENT) {
+                if (eventType == XmlPullParser.START_TAG && "body".equals(parser.getName())) {
+                    return parser.nextText();
+                }
+                eventType = parser.next();
+            }
+        } catch (final XmlPullParserException | IOException e) {
+            Log.w(Config.LOGTAG, "could not extract body from scheduled message xml", e);
+        }
+        return null;
+    }
+
+    /** Wire message for cancel + re-schedule operations; keeps the original encryption. */
+    private Message buildReplacementMessage(final ScheduledEntry entry, final String text) {
+        if (Strings.isNullOrEmpty(text)) {
             return null;
         }
         final int encryption = manager.cachedEncryption(entry.id);
         final Message message =
                 new Message(
                         conversation,
-                        body,
-                        encryption >= 0 ? encryption : conversation.getNextEncryption(),
-                        Message.STATUS_WAITING);
-        message.setTime(entry.deliverAtUnixSec * 1000L);
+                        text,
+                        encryption >= 0 ? encryption : conversation.getNextEncryption());
         message.setThread(conversation.getThread());
         if (!Strings.isNullOrEmpty(entry.oobUrl)) {
             final Message.FileParams fileParams = new Message.FileParams();
@@ -234,26 +333,59 @@ public class ScheduledMessagesActivity extends XmppActivity {
         return message;
     }
 
-    private void showActions(final Message message) {
-        final ScheduledEntry entry = entriesByUuid.get(message.getUuid());
-        if (entry == null) {
-            return;
-        }
+    private void showEntryActionsDialog(final ScheduledEntry entry) {
         new MaterialAlertDialogBuilder(this)
                 .setItems(
                         new CharSequence[] {
+                            getString(R.string.scheduled_edit_text),
                             getString(R.string.scheduled_reschedule),
                             getString(R.string.scheduled_send_now),
                             getString(R.string.scheduled_cancel)
                         },
                         (dialog, which) -> {
                             switch (which) {
-                                case 0 -> reschedule(entry);
-                                case 1 -> sendNow(entry);
-                                case 2 -> cancelSending(entry);
+                                case 0 -> editText(entry);
+                                case 1 -> reschedule(entry);
+                                case 2 -> sendNow(entry);
+                                case 3 -> cancelSending(entry);
                             }
                         })
                 .show();
+    }
+
+    /** Asks for a new text and replaces the scheduled message with it (cancel + re-schedule). */
+    private void editText(final ScheduledEntry entry) {
+        final EditText input = new EditText(this);
+        input.setText(Strings.nullToEmpty(resolveText(entry)));
+        input.setSelection(input.getText().length());
+        final AlertDialog dialog =
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.scheduled_edit_title)
+                        .setView(input)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.save, null)
+                        .create();
+        dialog.setOnShowListener(
+                d ->
+                        dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                                .setOnClickListener(
+                                        v -> {
+                                            final String text = input.getText().toString().trim();
+                                            if (text.isEmpty()) {
+                                                Toast.makeText(
+                                                                this,
+                                                                R.string.scheduled_empty_text,
+                                                                Toast.LENGTH_SHORT)
+                                                        .show();
+                                                return;
+                                            }
+                                            dialog.dismiss();
+                                            replaceScheduledMessage(
+                                                    entry,
+                                                    buildReplacementMessage(entry, text),
+                                                    entry.deliverAtUnixSec);
+                                        }));
+        dialog.show();
     }
 
     private void reschedule(final ScheduledEntry entry) {
@@ -297,7 +429,14 @@ public class ScheduledMessagesActivity extends XmppActivity {
                                             .show();
                                     return;
                                 }
-                                performReschedule(entry, deliverAtUnixSec);
+                                final Message replacement =
+                                        buildReplacementMessage(entry, resolveText(entry));
+                                if (replacement == null) {
+                                    Toast.makeText(this, R.string.scheduled_empty_text, Toast.LENGTH_SHORT)
+                                            .show();
+                                    return;
+                                }
+                                replaceScheduledMessage(entry, replacement, deliverAtUnixSec);
                             });
                     timePicker.show(getSupportFragmentManager(), "scheduled_time");
                 });
@@ -305,12 +444,8 @@ public class ScheduledMessagesActivity extends XmppActivity {
     }
 
     /** Cancel + re-schedule, because the protocol offers no update operation. */
-    private void performReschedule(final ScheduledEntry entry, final long deliverAtUnixSec) {
-        final Message message = toVirtualMessage(entry);
-        if (message == null) {
-            Toast.makeText(this, R.string.scheduled_empty_text, Toast.LENGTH_SHORT).show();
-            return;
-        }
+    private void replaceScheduledMessage(
+            final ScheduledEntry entry, final Message replacement, final long deliverAtUnixSec) {
         final var deleteFuture = manager.deleteScheduledMessage(entry.id);
         Futures.addCallback(
                 deleteFuture,
@@ -326,7 +461,7 @@ public class ScheduledMessagesActivity extends XmppActivity {
                             refreshList();
                             return;
                         }
-                        final var scheduleFuture = manager.scheduleMessage(message, deliverAtUnixSec);
+                        final var scheduleFuture = manager.scheduleMessage(replacement, deliverAtUnixSec);
                         Futures.addCallback(
                                 scheduleFuture,
                                 new FutureCallback<String>() {
@@ -390,18 +525,11 @@ public class ScheduledMessagesActivity extends XmppActivity {
 
     /** Fresh message for immediate delivery; unlike the virtual display messages it is persisted by sendMessage. */
     private Message buildSendableMessage(final ScheduledEntry entry) {
-        String body = entry.body;
-        if (Strings.isNullOrEmpty(body)) {
-            body = entry.preview;
-        }
-        if (Strings.isNullOrEmpty(body) && !Strings.isNullOrEmpty(entry.oobUrl)) {
-            body = entry.oobUrl;
-        }
         final int encryption = manager.cachedEncryption(entry.id);
         final Message message =
                 new Message(
                         conversation,
-                        Strings.nullToEmpty(body),
+                        Strings.nullToEmpty(resolveText(entry)),
                         encryption >= 0 ? encryption : conversation.getNextEncryption());
         message.setThread(conversation.getThread());
         return message;

@@ -1215,5 +1215,6 @@
     <string name="scheduled_messages_hint">Запланированные сообщения будут отправлены в указанное время</string>
     <string name="scheduled_send_now">Отправить сейчас</string>
     <string name="scheduled_reschedule">Изменить время</string>
+    <string name="scheduled_edit_text">Редактировать текст</string>
     <string name="scheduled_cancel">Отменить отправку</string>
 </resources>

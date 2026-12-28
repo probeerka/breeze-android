@@ -70,7 +70,7 @@ end
 -- явного namespace (<body>) проставляем его явно: парсер не гарантирует
 -- разрешение наследования, а клиенту нужен корректный namespace для Body.
 -- Элементы с собственным xmlns (jabber:x:oob, OMEMO/PGP и т.п.) не трогаем.
-local function build_embedded_message(stanza_str)
+local function build_embedded_message(stanza_str, preview)
     if not stanza_str or stanza_str == "" then
         return nil;
     end
@@ -87,6 +87,11 @@ local function build_embedded_message(stanza_str)
         end
         return tag;
     end);
+    -- Если тело по какой-то причине не нашлось при парсинге, но есть превью —
+    -- добавляем его как <body>, чтобы клиент гарантированно отобразил текст
+    if not msg_el:get_child("body") and preview and preview ~= "" then
+        msg_el:tag("body"):text(preview):up();
+    end
     return msg_el;
 end
 
@@ -412,7 +417,7 @@ local function handle_query(event)
         });
         -- Основной источник данных для клиента — полноценный вложенный <message>
         -- с текстом и медиа; атрибут preview оставлен для обратной совместимости
-        local msg_el = build_embedded_message(item.stanza);
+        local msg_el = build_embedded_message(item.stanza, item.preview);
         if msg_el then
             item_el:add_child(msg_el);
         else
