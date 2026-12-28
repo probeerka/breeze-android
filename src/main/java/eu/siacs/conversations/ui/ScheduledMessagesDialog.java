@@ -508,6 +508,8 @@ public class ScheduledMessagesDialog {
             times.add(null);
             whenOnlineIndex = labels.size() - 1;
         }
+        // Lambda capture requires an effectively final variable
+        final int finalWhenOnlineIndex = whenOnlineIndex;
         labels.add(activity.getString(R.string.schedule_preset_custom));
         times.add(null);
 
@@ -516,7 +518,7 @@ public class ScheduledMessagesDialog {
                 .setItems(
                         labels.toArray(new CharSequence[0]),
                         (dialog, which) -> {
-                            if (which == whenOnlineIndex) {
+                            if (which == finalWhenOnlineIndex) {
                                 onWhenOnline.run();
                             } else {
                                 final Long time = times.get(which);
