@@ -2706,7 +2706,14 @@ public class ConversationFragment extends XmppFragment
                 scheduleMessageOnServer();
                 return true;
             case R.id.action_scheduled_messages:
-                ScheduledMessagesDialog.show(requireXmppActivity(), conversation);
+                final var scheduledMessagesIntent =
+                        new Intent(requireContext(), ScheduledMessagesActivity.class);
+                scheduledMessagesIntent.putExtra(
+                        ScheduledMessagesActivity.EXTRA_ACCOUNT,
+                        conversation.getAccount().getJid().asBareJid().toString());
+                scheduledMessagesIntent.putExtra(
+                        ScheduledMessagesActivity.EXTRA_CONVERSATION, conversation.getUuid());
+                startActivity(scheduledMessagesIntent);
                 return true;
             case R.id.action_search:
                 startSearch();

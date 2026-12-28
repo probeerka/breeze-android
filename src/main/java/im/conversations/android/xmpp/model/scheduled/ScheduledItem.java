@@ -1,5 +1,8 @@
 package im.conversations.android.xmpp.model.scheduled;
 
+import androidx.annotation.Nullable;
+import eu.siacs.conversations.xml.Element;
+import eu.siacs.conversations.xml.Namespace;
 import eu.siacs.conversations.xmpp.Jid;
 import im.conversations.android.annotation.XmlElement;
 import im.conversations.android.xmpp.model.Extension;
@@ -8,7 +11,9 @@ import im.conversations.android.xmpp.model.Extension;
  * A single stored scheduled message as returned inside a {@link ScheduledQuery} response.
  *
  * <pre>
- * &lt;item xmlns="urn:custom:scheduled" id="..." to="..." deliver_at="..." preview="..."/&gt;
+ * &lt;item xmlns="urn:custom:scheduled" id="..." to="..." deliver_at="..." preview="..."&gt;
+ *   &lt;message xmlns="jabber:client"&gt;...&lt;/message&gt;
+ * &lt;/item&gt;
  * </pre>
  */
 @XmlElement(name = "item")
@@ -32,5 +37,17 @@ public class ScheduledItem extends Extension {
 
     public String getPreview() {
         return this.getAttribute("preview");
+    }
+
+    /**
+     * The full {@code <message/>} stanza embedded by the server: the primary data source for
+     * the scheduled messages screen (body text, OOB attachments, encryption payloads).
+     *
+     * @return the nested message element, or null when the server only sent a preview
+     */
+    @Nullable
+    public Element getMessageElement() {
+        final Element message = this.findChild("message", Namespace.JABBER_CLIENT);
+        return message != null ? message : this.findChild("message");
     }
 }

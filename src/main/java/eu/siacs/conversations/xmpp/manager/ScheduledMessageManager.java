@@ -12,6 +12,7 @@ import com.google.common.util.concurrent.SettableFuture;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.crypto.PgpEngine;
 import eu.siacs.conversations.crypto.axolotl.XmppAxolotlMessage;
+import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.Message;
 import eu.siacs.conversations.services.XmppConnectionService;
@@ -104,15 +105,41 @@ public class ScheduledMessageManager extends AbstractManager {
         public final long deliverAtUnixSec;
         public final String preview;
 
+        /** Full body text parsed from the embedded {@code <message/>}, or null. */
+        @Nullable
+        public final String body;
+
+        /** Attachment URL from {@code <x xmlns="jabber:x:oob"><url/></x>}, or null. */
+        @Nullable
+        public final String oobUrl;
+
+        /** Serialized embedded {@code <message/>} stanza, or null when absent. */
+        @Nullable
+        public final String messageXml;
+
         public ScheduledEntry(
                 final String id,
                 final Jid to,
                 final long deliverAtUnixSec,
                 final String preview) {
+            this(id, to, deliverAtUnixSec, preview, null, null, null);
+        }
+
+        public ScheduledEntry(
+                final String id,
+                final Jid to,
+                final long deliverAtUnixSec,
+                final String preview,
+                @Nullable final String body,
+                @Nullable final String oobUrl,
+                @Nullable final String messageXml) {
             this.id = id;
             this.to = to;
             this.deliverAtUnixSec = deliverAtUnixSec;
             this.preview = preview;
+            this.body = body;
+            this.oobUrl = oobUrl;
+            this.messageXml = messageXml;
         }
     }
 
@@ -164,13 +191,32 @@ public class ScheduledMessageManager extends AbstractManager {
      * available.
      */
     public ListenableFuture<List<ScheduledEntry>> queryScheduledMessages(final Jid filterJid) {
+        return queryScheduledMessages(getAccount(), filterJid, false);
+    }
+
+    /**
+     * Overload filtering by recipient using the {@code to} attribute understood by the updated
+     * server module, which embeds a full {@code <message/>} (body + media) into each item.
+     */
+    public ListenableFuture<List<ScheduledEntry>> queryScheduledMessages(
+            final Account account, final Jid filterTo) {
+        return queryScheduledMessages(account, filterTo, true);
+    }
+
+    private ListenableFuture<List<ScheduledEntry>> queryScheduledMessages(
+            final Account account, final Jid filterJid, final boolean useToAttribute) {
         final var iq = new Iq(Iq.Type.GET);
-        iq.setTo(getAccount().getJid().asBareJid());
-        iq.setFrom(getAccount().getJid());
+        iq.setTo(account.getJid().asBareJid());
+        iq.setFrom(account.getJid());
         final var query = iq.addExtension(new ScheduledQuery());
         if (filterJid != null) {
-            query.setJid(filterJid.asBareJid());
+            if (useToAttribute) {
+                query.setTo(filterJid.asBareJid());
+            } else {
+                query.setJid(filterJid.asBareJid());
+            }
         }
+        final var accountJid = account.getJid().asBareJid();
         return Futures.transform(
                 connection.sendIqPacket(iq),
                 response -> {
@@ -181,7 +227,7 @@ public class ScheduledMessageManager extends AbstractManager {
                         // as expected, so surface it instead of showing an empty list
                         Log.e(
                                 Config.LOGTAG,
-                                getAccount().getJid().asBareJid()
+                                accountJid
                                         + ": scheduled messages query response contained no query element");
                         throw new IllegalStateException(
                                 "server response contained no query element");
@@ -192,7 +238,7 @@ public class ScheduledMessageManager extends AbstractManager {
                     }
                     Log.d(
                             Config.LOGTAG,
-                            getAccount().getJid().asBareJid()
+                            accountJid
                                     + ": scheduled messages query returned "
                                     + entries.size()
                                     + " item(s)");
@@ -397,7 +443,28 @@ public class ScheduledMessageManager extends AbstractManager {
                 preview = cached;
             }
         }
-        return new ScheduledEntry(item.getId(), item.getTo(), item.getDeliverAt(), preview);
+        // Primary data source: the full <message/> embedded by the server. Fall back to the
+        // legacy preview-only entry when an older server sent no nested message.
+        String body = null;
+        String oobUrl = null;
+        String messageXml = null;
+        final var messageEl = item.getMessageElement();
+        if (messageEl != null) {
+            body = messageEl.findChildContent("body");
+            final var oob = messageEl.findChild("x", Namespace.OOB);
+            if (oob != null) {
+                oobUrl = oob.findChildContent("url", Namespace.OOB);
+            }
+            messageXml = messageEl.toString();
+        }
+        return new ScheduledEntry(
+                item.getId(),
+                item.getTo(),
+                item.getDeliverAt(),
+                preview,
+                body,
+                oobUrl,
+                messageXml);
     }
 
     /** Full plaintext cached at scheduling time, or null when not cached. */

@@ -1209,4 +1209,10 @@
     <string name="account_status_indicator_description">Статус подключения к серверам</string>
     <string name="account_status_dialog_title">Статус подключений</string>
     <string name="reconnect_all_accounts">Переподключить все</string>
+    <string name="scheduled_messages_title">Запланированные сообщения</string>
+    <string name="scheduled_messages_empty">Нет запланированных сообщений</string>
+    <string name="scheduled_messages_hint">Запланированные сообщения будут отправлены в указанное время</string>
+    <string name="scheduled_send_now">Отправить сейчас</string>
+    <string name="scheduled_reschedule">Изменить время</string>
+    <string name="scheduled_cancel">Отменить отправку</string>
 </resources>

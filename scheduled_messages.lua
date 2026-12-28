@@ -48,6 +48,32 @@ local function extract_preview(msg_stanza)
     return "";
 end
 
+-- Готовит сохранённый XML к вложению в ответ iq-get как дочерний <message>:
+-- парсит строку, клонирует станзу и выставляет корневой xmlns='jabber:client',
+-- чтобы клиент распознал её как XMPP-станзу сообщения. У прямых потомков без
+-- явного namespace (<body>) проставляем его явно: парсер не гарантирует
+-- разрешение наследования, а клиенту нужен корректный namespace для Body.
+-- Элементы с собственным xmlns (jabber:x:oob, OMEMO/PGP и т.п.) не трогаем.
+local function build_embedded_message(stanza_str)
+    if not stanza_str or stanza_str == "" then
+        return nil;
+    end
+    local parsed, err = xml.parse(stanza_str);
+    if not parsed then
+        module:log("warn", "Failed to parse stored stanza for embedding: %s", tostring(err));
+        return nil;
+    end
+    local msg_el = st.clone(parsed);
+    msg_el.attr.xmlns = "jabber:client";
+    msg_el:maptags(function(tag)
+        if tag.name == "body" and not tag.attr.xmlns then
+            tag.attr.xmlns = "jabber:client";
+        end
+        return tag;
+    end);
+    return msg_el;
+end
+
 local function cancel_timer(user_jid, msg_id)
     if timers[user_jid] then
         if timers[user_jid][msg_id] then
@@ -309,7 +335,12 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
     if not user_jid then return true; end
 
     local query_el = stanza:get_child("query", XMLNS);
-    local filter_jid = query_el and query_el.attr.jid and jid_bare(query_el.attr.jid);
+    -- Опциональный фильтр по собеседнику: атрибут 'to' (новый экран),
+    -- для обратной совместимости поддерживается и старый 'jid'
+    local filter_to = query_el and (query_el.attr.to or query_el.attr.jid);
+    if filter_to then
+        filter_to = jid_bare(filter_to);
+    end
 
     -- st.reply():tag() возвращает дочерний элемент (query), а не iq;
     -- отправлять клиенту нужно именно iq, поэтому держим их отдельно
@@ -326,7 +357,7 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
     for id, item in pairs(items) do
         raw_count = raw_count + 1;
         if type(item) == "table" and item.to and item.deliver_at then
-            if not filter_jid or item.to == filter_jid then
+            if not filter_to or jid_bare(item.to) == filter_to then
                 table.insert(sorted, item);
                 kept = kept + 1;
             end
@@ -339,12 +370,22 @@ module:hook("iq-get/bare/" .. XMLNS .. ":query", function(event)
     table.sort(sorted, function(a, b) return a.deliver_at < b.deliver_at; end);
 
     for _, item in ipairs(sorted) do
-        query:tag("item", {
+        local item_el = query:tag("item", {
             id = item.id,
             to = item.to,
             deliver_at = tostring(item.deliver_at),
             preview = item.preview or "",
-        }):up();
+        });
+        -- Основной источник данных для клиента — полноценный вложенный <message>
+        -- с текстом и медиа; атрибут preview оставлен для обратной совместимости
+        local msg_el = build_embedded_message(item.stanza);
+        if msg_el then
+            item_el:add_child(msg_el);
+        else
+            module:log("warn", "Could not embed message body for scheduled %s of %s",
+                tostring(item.id), username);
+        end
+        item_el:up();
     end
 
     -- Диагностика: store_get=false при непустой очереди означал бы проблему

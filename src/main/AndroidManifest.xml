@@ -209,6 +209,10 @@
             android:minHeight="300dp"
             android:windowSoftInputMode="stateHidden" />
         <activity
+            android:name=".ui.ScheduledMessagesActivity"
+            android:label="@string/scheduled_messages_title"
+            android:exported="false" />
+        <activity
             android:name=".ui.ScanActivity"
             android:enableOnBackInvokedCallback="false"
             android:screenOrientation="portrait"

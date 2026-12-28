@@ -9,6 +9,7 @@ import im.conversations.android.xmpp.model.Extension;
  *
  * <pre>
  * &lt;query xmlns="urn:custom:scheduled" jid="recipient@example.com"/&gt;
+ * &lt;query xmlns="urn:custom:scheduled" to="recipient@example.com"/&gt;
  * </pre>
  */
 @XmlElement(name = "query")
@@ -20,5 +21,10 @@ public class ScheduledQuery extends Extension {
 
     public void setJid(final Jid jid) {
         this.setAttribute("jid", jid);
+    }
+
+    /** Recipient filter understood by the updated server module ({@code to} attribute). */
+    public void setTo(final Jid jid) {
+        this.setAttribute("to", jid);
     }
 }

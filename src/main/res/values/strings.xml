@@ -1133,6 +1133,12 @@
     <string name="scheduled_already_delivered">This message has already been delivered</string>
     <string name="scheduled_conversation_not_found">The original conversation was not found</string>
     <string name="scheduled_reschedule_failed">Could not reschedule: the original message was already cancelled</string>
+    <string name="scheduled_messages_title">Scheduled Messages</string>
+    <string name="scheduled_messages_empty">No scheduled messages</string>
+    <string name="scheduled_messages_hint">Scheduled messages will be delivered at the set time</string>
+    <string name="scheduled_send_now">Send now</string>
+    <string name="scheduled_reschedule">Reschedule</string>
+    <string name="scheduled_cancel">Cancel sending</string>
     <string name="options">Options</string>
     <string name="allow_private_messages">Allow private messages</string>
     <string name="edit_nick">Edit nick</string>
