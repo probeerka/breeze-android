@@ -483,10 +483,14 @@ public class Message extends AbstractEntity
     }
 
     public Message reply() {
+        return reply(null);
+    }
+
+    public Message reply(final String customQuote) {
         Message m = new Message(conversation, "", ENCRYPTION_NONE);
         m.setThread(getThread());
 
-        m.updateReplyTo(this, null);
+        m.updateReplyTo(this, null, customQuote);
         return m;
     }
 
@@ -498,10 +502,26 @@ public class Message extends AbstractEntity
     }
 
     public void updateReplyTo(final Message replyTo, Spanned body) {
+        updateReplyTo(replyTo, body, null);
+    }
+
+    public void updateReplyTo(final Message replyTo, Spanned body, final String customQuote) {
         clearReplyReact();
 
         if (body == null) body = new SpannableStringBuilder(getBody(true));
-        setBody(QuoteHelper.quote(MessageUtils.prepareQuote(replyTo)) + "\n\n");
+        // never leak ciphertext, decryption placeholders, file URLs or retracted text into
+        // the plain text fallback; XEP-0461 permits sending <reply> without <fallback>
+        final boolean quotable =
+                !replyTo.isDeleted()
+                        && !replyTo.isFileOrImage()
+                        && MessageUtils.isQuoteableEncryption(replyTo);
+        if (quotable) {
+            final String quoteSource =
+                    customQuote != null ? customQuote : MessageUtils.prepareQuote(replyTo);
+            setBody(QuoteHelper.quote(quoteSource) + "\n\n");
+        } else {
+            setBody("");
+        }
 
         final String replyId = replyTo.replyId();
         if (replyId == null) return;
@@ -511,11 +531,13 @@ public class Message extends AbstractEntity
                 .setAttribute("to", replyTo.getCounterpart())
                 .setAttribute("id", replyId)
         );
-        final Element fallback = new Element("fallback", "urn:xmpp:fallback:0").setAttribute("for", "urn:xmpp:reply:0");
-        fallback.addChild("body", "urn:xmpp:fallback:0")
-                .setAttribute("start", "0")
-                .setAttribute("end", "" + this.body.codePointCount(0, this.body.length()));
-        addPayload(fallback);
+        if (quotable) {
+            final Element fallback = new Element("fallback", "urn:xmpp:fallback:0").setAttribute("for", "urn:xmpp:reply:0");
+            fallback.addChild("body", "urn:xmpp:fallback:0")
+                    .setAttribute("start", "0")
+                    .setAttribute("end", "" + this.body.codePointCount(0, this.body.length()));
+            addPayload(fallback);
+        }
 
         appendBody(body);
         setInReplyTo(replyTo);
@@ -1100,6 +1122,10 @@ public class Message extends AbstractEntity
 
     public boolean isOOb() {
         return oob || getFileParams().url != null;
+    }
+
+    public void setOob(boolean oob) {
+        this.oob = oob;
     }
 
     public Collection<Reaction> getReactions() {

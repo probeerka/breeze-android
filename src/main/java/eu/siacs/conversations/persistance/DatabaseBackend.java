@@ -34,6 +34,8 @@ import eu.siacs.conversations.crypto.axolotl.SQLiteAxolotlStore;
 import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Contact;
 import eu.siacs.conversations.entities.Conversation;
+import eu.siacs.conversations.entities.Conversational;
+import eu.siacs.conversations.entities.IndividualMessage;
 import eu.siacs.conversations.entities.Message;
 import eu.siacs.conversations.entities.PresenceTemplate;
 import eu.siacs.conversations.services.QuickConversationsService;
@@ -1821,6 +1823,25 @@ public class DatabaseBackend extends SQLiteOpenHelper {
         }
         cursor.close();
         return null;
+    }
+
+    public Message getIndividualMessage(final String uuid) {
+        final var db = this.getReadableDatabase();
+        final String sql = "select * from " + Message.TABLENAME + " where uuid=? LIMIT 1";
+        final String[] args = {uuid};
+        final Cursor cursor = db.rawQuery(sql, args);
+        final Message message;
+        if (cursor.moveToFirst()) {
+            // the cast picks IndividualMessage.fromCursor(Cursor, Conversational);
+            // with a plain null the more specific inherited
+            // Message.fromCursor(Cursor, Conversation) would be chosen, which
+            // throws IOException
+            message = IndividualMessage.fromCursor(cursor, (Conversational) null);
+        } else {
+            message = null;
+        }
+        cursor.close();
+        return message;
     }
 
     public ArrayList<Message> getMessages(Conversation conversations, int limit) {

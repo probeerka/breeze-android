@@ -7,10 +7,12 @@ import android.content.pm.PackageManager;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Build;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.text.Editable;
 import android.text.Spanned;
@@ -27,11 +29,15 @@ import android.text.style.URLSpan;
 import android.util.DisplayMetrics;
 import android.util.LruCache;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.ActionMode;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
@@ -61,8 +67,6 @@ import com.google.android.material.shape.ShapeAppearanceModel;
 import com.cheogram.android.BobTransfer;
 import com.cheogram.android.EmojiSearch;
 import com.cheogram.android.GetThumbnailForCid;
-import com.cheogram.android.MessageTextActionModeCallback;
-import com.cheogram.android.SwipeDetector;
 import com.cheogram.android.Util;
 import com.cheogram.android.WebxdcPage;
 import com.cheogram.android.WebxdcUpdate;
@@ -155,14 +159,17 @@ import eu.siacs.conversations.xmpp.manager.MessageArchiveManager;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MessageAdapter extends ArrayAdapter<Message> {
 
     public static final String DATE_SEPARATOR_BODY = "DATE_SEPARATOR";
+    private static final int SELECTION_ALPHA = 0x80;
     private static final int END = 0;
     private static final int START = 1;
     private static final int STATUS = 2;
@@ -178,6 +185,16 @@ public class MessageAdapter extends ArrayAdapter<Message> {
     private OnContactPictureClicked mOnMessageBoxSwipedListener;
     private OnContactPictureLongClicked mOnContactPictureLongClickedListener;
     private OnInlineImageLongClicked mOnInlineImageLongClickedListener;
+    private OnQuoteListener mOnQuoteListener;
+    private View.OnTouchListener replySwipeCallback = null;
+    private final Set<String> selectedMessageUuids = new HashSet<>();
+    private boolean textSelectionActive = false;
+    // raw screen coordinates of the last ACTION_DOWN on a selectable message body;
+    // while the text is selectable the TextView consumes the touch stream so the
+    // reply swipe callback never sees it and can not provide the tap position
+    private float lastTextDownRawX = 0;
+    private float lastTextDownRawY = 0;
+    private OnSelectionChanged onSelectionChanged = null;
     private BubbleDesign bubbleDesign = new BubbleDesign(false, false, false, true, true);
     private final boolean mForceNames;
     private final Map<String, WebxdcUpdate> lastWebxdcUpdate = new HashMap<>();
@@ -252,6 +269,104 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     public void setOnInlineImageLongClicked(OnInlineImageLongClicked listener) {
         this.mOnInlineImageLongClickedListener = listener;
+    }
+
+    public void setOnQuoteListener(OnQuoteListener listener) {
+        this.mOnQuoteListener = listener;
+    }
+
+    public void setReplySwipeCallback(final View.OnTouchListener listener) {
+        this.replySwipeCallback = listener;
+    }
+
+    public void setOnSelectionChanged(final OnSelectionChanged listener) {
+        this.onSelectionChanged = listener;
+    }
+
+    public boolean isInSelectionMode() {
+        return !selectedMessageUuids.isEmpty();
+    }
+
+    public Set<String> getSelectedMessageUuids() {
+        return new HashSet<>(selectedMessageUuids);
+    }
+
+    public void startSelection(final Message message) {
+        if (message.getUuid() == null || !selectedMessageUuids.isEmpty()) {
+            return;
+        }
+        selectedMessageUuids.add(message.getUuid());
+        notifyDataSetChanged();
+        notifySelectionChanged();
+    }
+
+    public void toggleSelection(final Message message) {
+        final String uuid = message.getUuid();
+        if (uuid == null) {
+            return;
+        }
+        if (!selectedMessageUuids.remove(uuid)) {
+            selectedMessageUuids.add(uuid);
+        }
+        notifyDataSetChanged();
+        notifySelectionChanged();
+    }
+
+    public void clearSelection() {
+        if (selectedMessageUuids.isEmpty()) {
+            return;
+        }
+        selectedMessageUuids.clear();
+        if (!textSelectionActive) {
+            notifyDataSetChanged();
+        }
+        // while a word selection ActionMode is active the re-render is deferred to
+        // onDestroyActionMode so the selection handles are not dismissed
+        notifySelectionChanged();
+    }
+
+    private void notifySelectionChanged() {
+        if (this.onSelectionChanged != null) {
+            this.onSelectionChanged.onSelectionChanged();
+        }
+    }
+
+    /**
+     * Makes message bodies natively selectable so the user can long-press to select a
+     * fragment and quote it from the selection action mode. Used as the bridge from the
+     * context menu "Quote" entry; the selection itself is driven by the platform.
+     */
+    public void enableTextSelection() {
+        textSelectionActive = true;
+        notifyDataSetChanged();
+    }
+
+    /**
+     * Puts the given message body into text selection mode and pre-selects the word under
+     * the last tap (rawX/rawY), Telegram style. A synthetic long press at that point lets
+     * the TextView select the word and start the selection ActionMode (which carries the
+     * quote item) through the platform's own code path.
+     */
+    public void startTextSelection(final TextView messageBody, final float rawX, final float rawY) {
+        if (messageBody == null || messageBody.getLayout() == null) {
+            return;
+        }
+        textSelectionActive = true;
+        messageBody.setTextIsSelectable(true);
+        final int[] location = new int[2];
+        messageBody.getLocationOnScreen(location);
+        final float x = rawX - location[0];
+        final float y = rawY - location[1];
+        final long down = SystemClock.uptimeMillis();
+        messageBody.dispatchTouchEvent(
+                MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0));
+        messageBody.postDelayed(
+                () -> {
+                    final long up = SystemClock.uptimeMillis();
+                    messageBody.dispatchTouchEvent(
+                            MotionEvent.obtain(up, up, MotionEvent.ACTION_UP, x, y, 0));
+                },
+                ViewConfiguration.getLongPressTimeout() + 100);
     }
 
     @Override
@@ -480,6 +595,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         viewHolder.image().setVisibility(View.GONE);
         viewHolder.messageBody().setTypeface(null, Typeface.NORMAL);
         viewHolder.messageBody().setVisibility(View.VISIBLE);
+        viewHolder.messageBody().setTextIsSelectable(false);
         setTextColor(viewHolder.messageBody(), bubbleColor);
         final var body = getSpannableBody(message);
         ImageSpan[] imageSpans = body.getSpans(0, body.length(), ImageSpan.class);
@@ -787,6 +903,163 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             return true;
         });
         viewHolder.messageBody().setMovementMethod(method);
+        final TextView messageBody = viewHolder.messageBody();
+        final boolean textSelectable = isInSelectionMode() || textSelectionActive;
+        if (textSelectable) {
+            messageBody.setOnClickListener(
+                    v -> {
+                        // in selection mode a plain tap on the text toggles the
+                        // selection; while a word selection is active the editor
+                        // handles the tap instead
+                        if (isInSelectionMode()) {
+                            toggleSelection(message);
+                        }
+                    });
+            // record the tap position: while the text is selectable the TextView
+            // consumes the gesture stream so the reply swipe callback attached to
+            // the bubble never sees it and can not provide the tap position
+            messageBody.setOnTouchListener(
+                    (v, event) -> {
+                        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                            lastTextDownRawX = event.getRawX();
+                            lastTextDownRawY = event.getRawY();
+                        }
+                        return false;
+                    });
+            messageBody.setOnLongClickListener(
+                    v -> {
+                        if (isInSelectionMode()) {
+                            // a word selection is about to start; mark it as active
+                            // so the re-render triggered by leaving the multi
+                            // selection does not dismiss it again
+                            textSelectionActive = true;
+                            clearSelection();
+                            // kill the real gesture and drive the word selection
+                            // with a synthetic long press at the recorded
+                            // position; merely returning false would open the
+                            // context menu registered on the message list
+                            // instead of selecting the word
+                            v.dispatchTouchEvent(
+                                    MotionEvent.obtain(
+                                            0, 0, MotionEvent.ACTION_CANCEL, 0f, 0f, 0));
+                            startTextSelection(messageBody, lastTextDownRawX, lastTextDownRawY);
+                        }
+                        // consume the long press so the context menu registered on
+                        // the message list does not open; while a word selection
+                        // is already active the editor handles the gesture
+                        // through its own touch handling
+                        return true;
+                    });
+            // clear stale selection state before re-enabling; reusing a ViewHolder
+            // whose TextView was selectable before can otherwise throw
+            // IndexOutOfBoundsException inside the editor while scrolling
+            messageBody.setTextIsSelectable(false);
+            messageBody.setTextIsSelectable(true);
+        } else {
+            // in normal mode the text is not selectable so taps and long presses
+            // anywhere on the message fall through to the bubble (context menu
+            // and multi selection); links stay clickable through the movement
+            // method
+            messageBody.setOnClickListener(null);
+            messageBody.setOnLongClickListener(null);
+            messageBody.setTextIsSelectable(false);
+        }
+        messageBody.setCustomSelectionActionModeCallback(
+                new ActionMode.Callback() {
+
+                    @Override
+                    public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                        textSelectionActive = true;
+                        if (isInSelectionMode()) {
+                            // word selection and multi selection are mutually
+                            // exclusive; the re-render is deferred because
+                            // textSelectionActive is already set
+                            clearSelection();
+                        }
+                        if (mOnQuoteListener != null) {
+                            menu.add(
+                                    Menu.NONE,
+                                    R.id.action_quote_selection,
+                                    Menu.NONE,
+                                    R.string.quote);
+                        }
+                        // returning false keeps the default items (copy, share,
+                        // etc.) in the selection action mode
+                        return false;
+                    }
+
+                    @Override
+                    public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                        if (item.getItemId() != R.id.action_quote_selection) {
+                            return false;
+                        }
+                        quoteSelection(messageBody, message);
+                        mode.finish();
+                        return true;
+                    }
+
+                    @Override
+                    public void onDestroyActionMode(ActionMode mode) {
+                        textSelectionActive = false;
+                        // make the text non selectable again right away and
+                        // re-render so the other views follow
+                        messageBody.setTextIsSelectable(false);
+                        notifyDataSetChanged();
+                    }
+                });
+    }
+
+    private void quoteSelection(final TextView messageBody, final Message message) {
+        if (mOnQuoteListener == null) {
+            return;
+        }
+        // never quote ciphertext, decryption placeholders or retracted messages
+        if (message == null
+                || message.isDeleted()
+                || !MessageUtils.isQuoteableEncryption(message)) {
+            return;
+        }
+        final int start = messageBody.getSelectionStart();
+        final int end = messageBody.getSelectionEnd();
+        if (start < 0 || end < 0 || start == end) {
+            return;
+        }
+        final String selected =
+                messageBody
+                        .getText()
+                        .subSequence(Math.min(start, end), Math.max(start, end))
+                        .toString()
+                        .trim();
+        if (selected.length() > 0) {
+            mOnQuoteListener.onQuote(message, selected);
+        }
+    }
+
+    private void applyItemDecorations(
+            final BubbleMessageItemViewHolder viewHolder, final Message message) {
+        final boolean selected = selectedMessageUuids.contains(message.getUuid());
+        if (selected) {
+            final var container =
+                    MaterialColors.getColor(
+                            viewHolder.root(),
+                            com.google.android.material.R.attr.colorPrimaryContainer);
+            viewHolder.root()
+                    .setBackgroundColor(
+                            Color.argb(
+                                    SELECTION_ALPHA,
+                                    Color.red(container),
+                                    Color.green(container),
+                                    Color.blue(container)));
+        } else {
+            // reset in case the view holder is recycled from a decorated message
+            viewHolder.root().setBackgroundColor(Color.TRANSPARENT);
+        }
+        viewHolder.selectionIndicator().setVisibility(selected ? View.VISIBLE : View.GONE);
     }
 
     private void displayDownloadableMessage(
@@ -1117,6 +1390,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             viewHolder.messageBody().setText(body);
             viewHolder.messageBody().setTypeface(null, Typeface.NORMAL);
             viewHolder.messageBody().setVisibility(View.VISIBLE);
+            viewHolder.messageBody().setTextIsSelectable(false);
         } else {
             viewHolder.messageBody().setVisibility(View.GONE);
         }
@@ -1248,10 +1522,6 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             new FixedURLSpan(url).onClick(v);
         });
 
-        if (viewHolder.messageBody() != null) {
-            viewHolder.messageBody().setCustomSelectionActionModeCallback(new MessageTextActionModeCallback(this, viewHolder.messageBody()));
-        }
-
         if (viewHolder.time() != null) {
             if (message.isAttention()) {
                 viewHolder.time().setTypeface(null, Typeface.BOLD);
@@ -1320,42 +1590,49 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
         resetClickListener(viewHolder.messageBox(), viewHolder.messageBody());
 
-        viewHolder.messageBox().setOnClickListener(v -> {
-            if (MessageAdapter.this.mOnMessageBoxClickedListener != null) {
-                MessageAdapter.this.mOnMessageBoxClickedListener
-                        .onContactPictureClicked(message);
-            }
-        });
-        SwipeDetector swipeDetector = new SwipeDetector((action) -> {
-            if (action == SwipeDetector.Action.LR && MessageAdapter.this.mOnMessageBoxSwipedListener != null) {
-                MessageAdapter.this.mOnMessageBoxSwipedListener.onContactPictureClicked(message);
-            }
-        });
-        viewHolder.messageBox().setOnTouchListener(swipeDetector);
-        viewHolder.image().setOnTouchListener(swipeDetector);
-        viewHolder.time().setOnTouchListener(swipeDetector);
+        viewHolder
+                .messageBox()
+                .setOnClickListener(
+                        v -> {
+                            if (onSelectionChanged == null) {
+                                return;
+                            }
+                            if (isInSelectionMode()) {
+                                // in selection mode a plain tap toggles the selection
+                                toggleSelection(message);
+                            } else {
+                                // in normal mode a plain tap opens the context menu
+                                v.showContextMenu();
+                            }
+                        });
+        viewHolder
+                .messageBox()
+                .setOnLongClickListener(
+                        v -> {
+                            if (onSelectionChanged == null) {
+                                // screens without selection support keep the long
+                                // press context menu
+                                return false;
+                            }
+                            // long press starts the selection mode instead of
+                            // opening the context menu
+                            if (selectedMessageUuids.isEmpty()) {
+                                startSelection(message);
+                            }
+                            return true;
+                        });
+        viewHolder.messageBox().setOnTouchListener(replySwipeCallback);
+        viewHolder.image().setOnTouchListener(replySwipeCallback);
+        viewHolder.time().setOnTouchListener(replySwipeCallback);
 
-        // Treat touch-up as click so we don't have to touch twice
-        // (touch twice is because it's waiting to see if you double-touch for text selection)
-        viewHolder.messageBody().setOnTouchListener((v, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_UP) {
-                if (MessageAdapter.this.mOnMessageBoxClickedListener != null) {
-                    MessageAdapter.this.mOnMessageBoxClickedListener
-                        .onContactPictureClicked(message);
-                }
-            }
-
-            swipeDetector.onTouch(v, event);
-
-            return false;
-        });
-        viewHolder.messageBody().setOnClickListener(v -> {
-            if (MessageAdapter.this.mOnMessageBoxClickedListener != null) {
-                MessageAdapter.this.mOnMessageBoxClickedListener
-                        .onContactPictureClicked(message);
-            }
-        });
+        // in normal mode the text is not clickable so taps and long presses fall
+        // through to the bubble (context menu and multi selection); links stay
+        // clickable through the movement method
+        viewHolder.messageBody().setOnTouchListener(null);
+        viewHolder.messageBody().setOnClickListener(null);
         viewHolder.messageBody().setAccessibilityDelegate(null);
+
+        applyItemDecorations(viewHolder, message);
 
         viewHolder
                 .contactPicture()
@@ -1553,7 +1830,20 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         } else {
             viewHolder.inReplyToBox().setVisibility(View.VISIBLE);
             viewHolder.inReplyTo().setText(UIHelper.getMessageDisplayName(message.getInReplyTo()));
-            var body = getSpannableBody(message.getInReplyTo());
+            SpannableStringBuilder body;
+            if (message.getInReplyTo().isDeleted()) {
+                // do not display retracted text in the quote
+                body = new SpannableStringBuilder(
+                        message.getInReplyTo().isFileOrImage()
+                                ? activity.getString(R.string.file_deleted)
+                                : "");
+            } else if (!MessageUtils.isQuoteableEncryption(message.getInReplyTo())) {
+                // do not display ciphertext or decryption placeholders in the quote
+                body = new SpannableStringBuilder(
+                        activity.getString(R.string.encrypted_message));
+            } else {
+                body = getSpannableBody(message.getInReplyTo());
+            }
             final var processMarkup = body.getSpans(0, body.length(), Message.PlainTextSpan.class).length > 0;
             if (body.length() > Config.MAX_DISPLAY_MESSAGE_CHARS / 4) {
                  body = new SpannableStringBuilder(body, 0, Config.MAX_DISPLAY_MESSAGE_CHARS / 4);
@@ -1936,7 +2226,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         final var fp = message.getFileParams();
         final var name = fp == null ? null : fp.getName();
         final var displayName = name == null ? file.getName() : name;
-        ViewUtil.view(activity, file, displayName);
+        ViewUtil.view(activity, file, displayName, message.getUuid());
     }
 
     private void showLocation(Message message) {
@@ -1977,6 +2267,14 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
     public interface OnInlineImageLongClicked {
         boolean onInlineImageLongClicked(Cid cid);
+    }
+
+    public interface OnQuoteListener {
+        void onQuote(Message message, String selectedQuote);
+    }
+
+    public interface OnSelectionChanged {
+        void onSelectionChanged();
     }
 
     private static void setBackgroundTint(final LinearLayout view, final BubbleColor bubbleColor) {
@@ -2146,6 +2444,8 @@ public class MessageAdapter extends ArrayAdapter<Message> {
 
         protected abstract View statusLine();
 
+        protected abstract ImageView selectionIndicator();
+
         protected abstract GithubIdenticonView threadIdenticon();
 
         protected abstract ListView linkDescriptions();
@@ -2244,6 +2544,11 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         @Override
         protected View statusLine() {
             return this.binding.statusLine;
+        }
+
+        @Override
+        protected ImageView selectionIndicator() {
+            return this.binding.selectionIndicator;
         }
 
         @Override
@@ -2354,6 +2659,11 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         @Override
         protected View messageBoxInner() {
             return this.binding.messageBoxInner;
+        }
+
+        @Override
+        protected ImageView selectionIndicator() {
+            return this.binding.selectionIndicator;
         }
 
         @Override

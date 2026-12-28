@@ -277,6 +277,7 @@ public class Conversation extends AbstractEntity
     protected boolean lockThread = false;
     protected boolean userSelectedThread = false;
     protected Message replyTo = null;
+    protected String partialQuote = null;
     protected HashMap<String, Thread> threads = new HashMap<>();
     protected Multimap<String, Reaction> reactions = HashMultimap.create();
     private String displayState = null;
@@ -1052,6 +1053,14 @@ public class Conversation extends AbstractEntity
 
     public Message getReplyTo() {
         return this.replyTo;
+    }
+
+    public void setPartialQuote(String q) {
+        this.partialQuote = q;
+    }
+
+    public String getPartialQuote() {
+        return this.partialQuote;
     }
 
     public boolean isRead(XmppConnectionService xmppConnectionService) {
