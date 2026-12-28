@@ -31,7 +31,7 @@
             android:divider="@android:color/transparent"
             android:dividerHeight="0dp"
             android:paddingBottom="8dp"
-            android:stackFromEnd="true" />
+            android:stackFromBottom="true" />
 
         <ProgressBar
             android:id="@+id/progress"
