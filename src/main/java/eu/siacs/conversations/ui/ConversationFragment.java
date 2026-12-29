@@ -325,8 +325,9 @@ public class ConversationFragment extends XmppFragment
     // <notify mode="vibrate"/> without changing the conversation's persistent vibrateOnly state.
     private boolean mSendOnceWithVibrate = false;
     // Caption typed in the input field while media attachments are pending. Consumed by
-    // commitAttachments()/scheduleAttachmentsOnServer() and attached to the first media
-    // attachment so the text is not sent as a separate second message.
+    // commitAttachments() and attached to the first media attachment so the text is not
+    // sent as a separate second message. (The schedule path passes its caption explicitly
+    // to performAttachmentSchedule instead.)
     @Nullable
     private String mPendingMediaCaption = null;
     private int identiconWidth = -1;
@@ -1306,7 +1307,12 @@ public class ConversationFragment extends XmppFragment
 
     public void updateChatMsgHint() {
         final boolean multi = conversation.getMode() == Conversation.MODE_MULTI;
-        if (conversation.getCorrectingMessage() != null) {
+        if (mediaPreviewAdapter != null && mediaPreviewAdapter.hasAttachments()) {
+            // Media is attached: the input field doubles as the caption field for it, so
+            // invite a caption instead of the plain chat-message hint.
+            this.binding.textInputHint.setVisibility(View.GONE);
+            this.binding.textinput.setHint(R.string.add_caption_hint);
+        } else if (conversation.getCorrectingMessage() != null) {
             this.binding.textInputHint.setVisibility(View.GONE);
             this.binding.textinput.setHint(R.string.send_corrected_message);
             binding.conversationViewPager.setCurrentItem(0);
@@ -1386,6 +1392,9 @@ public class ConversationFragment extends XmppFragment
                         Attachment.extractAttachments(getActivity(), data, Attachment.Type.IMAGE);
                 mediaPreviewAdapter.addMediaPreviews(imageUris);
                 toggleInputMethod();
+                // Put the cursor into the caption field right away so a caption for the
+                // freshly attached picture can be typed without an extra tap.
+                focusCaptionInput();
                 break;
             }
             case ATTACHMENT_CHOICE_TAKE_PHOTO: {
@@ -1519,9 +1528,30 @@ public class ConversationFragment extends XmppFragment
 
     public void toggleInputMethod() {
         boolean hasAttachments = mediaPreviewAdapter.hasAttachments();
-        binding.textinput.setVisibility(hasAttachments ? View.GONE : View.VISIBLE);
+        // Keep the text input visible while media is attached: it doubles as the caption
+        // field (the hint switches via updateChatMsgHint) and its text is picked up as the
+        // caption of the first attachment when sending or scheduling.
+        binding.textinput.setVisibility(View.VISIBLE);
         binding.mediaPreview.setVisibility(hasAttachments ? View.VISIBLE : View.GONE);
+        if (conversation != null) {
+            updateChatMsgHint();
+        }
         updateSendButton();
+    }
+
+    /**
+     * Moves the cursor into the text input and shows the soft keyboard; used after attaching
+     * media from the gallery so a caption can be typed right away.
+     */
+    private void focusCaptionInput() {
+        if (binding == null) return;
+        binding.textinput.requestFocus();
+        final InputMethodManager imm =
+                (InputMethodManager)
+                        requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showSoftInput(binding.textinput, InputMethodManager.SHOW_IMPLICIT);
+        }
     }
 
     private void handleNegativeActivityResult(int requestCode) {
@@ -2945,26 +2975,26 @@ public class ConversationFragment extends XmppFragment
         }
         // Any text left in the input field becomes the caption of the first attachment so the
         // scheduled OOB <message> carries both the download URL and the caption (<desc> + body).
-        if (binding != null) {
-            final CharSequence captionText = binding.textinput.getText();
-            if (captionText != null && captionText.length() > 0) {
-                mPendingMediaCaption = captionText.toString();
-                binding.textinput.setText("");
-            }
-        }
+        // It stays in a local here: the input is only cleared once the delivery time is
+        // confirmed, so cancelling the picker leaves the typed text untouched.
+        final CharSequence captionText =
+                binding != null ? binding.textinput.getText() : null;
+        final String caption =
+                captionText != null && captionText.length() > 0 ? captionText.toString() : null;
         // "When online" only makes sense for single conversations (a known recipient)
         final Runnable onWhenOnline =
                 conversation.getMode() == Conversation.MODE_SINGLE
                         ? () ->
                                 performAttachmentSchedule(
                                         System.currentTimeMillis() / 1000,
-                                        ScheduledMessageManager.TRIGGER_ONLINE)
+                                        ScheduledMessageManager.TRIGGER_ONLINE,
+                                        caption)
                         : null;
         ScheduledMessagesDialog.pickDeliveryTime(
                 requireActivity(),
                 System.currentTimeMillis() / 1000,
                 onWhenOnline,
-                deliverAtUnixSec -> performAttachmentSchedule(deliverAtUnixSec, null));
+                deliverAtUnixSec -> performAttachmentSchedule(deliverAtUnixSec, null, caption));
     }
 
     /**
@@ -2973,20 +3003,25 @@ public class ConversationFragment extends XmppFragment
      * local history before actual delivery.
      */
     private void performAttachmentSchedule(
-            final long deliverAtUnixSec, @Nullable final String trigger) {
+            final long deliverAtUnixSec,
+            @Nullable final String trigger,
+            @Nullable final String caption) {
         final var connection = conversation.getAccount().getXmppConnection();
         if (connection == null || !conversation.getAccount().isOnlineAndConnected()) {
             // IQs are silently dropped on unbound streams, so don't even try
             Toast.makeText(requireContext(), R.string.scheduled_offline, Toast.LENGTH_SHORT).show();
             return;
         }
+        // Delivery time confirmed and we are going ahead: consume the caption text from the
+        // input field now (cancelling the picker earlier left it untouched).
+        if (caption != null && binding != null) {
+            binding.textinput.setText("");
+        }
         final var manager = connection.getManager(ScheduledMessageManager.class);
         final List<Attachment> attachments =
                 new ArrayList<>(mediaPreviewAdapter.getAttachments());
         final List<ListenableFuture<String>> futures = new ArrayList<>();
-        // The pending caption (if any) is attached to the first uploaded attachment only.
-        String caption = mPendingMediaCaption;
-        mPendingMediaCaption = null;
+        // The caption (if any) is attached to the first uploaded attachment only.
         boolean captionApplied = false;
         Toast.makeText(requireContext(), R.string.preparing_file, Toast.LENGTH_LONG).show();
         for (final Attachment attachment : attachments) {
