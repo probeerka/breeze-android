@@ -1,18 +1,22 @@
 package eu.siacs.conversations.ui;
 
-import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
-import android.widget.ImageButton;
-import android.widget.ImageView;
+import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.AttrRes;
 import androidx.appcompat.app.AppCompatActivity;
@@ -22,9 +26,10 @@ import eu.siacs.conversations.R;
 import eu.siacs.conversations.utils.AppLockManager;
 
 /**
- * Fullscreen PIN entry screen used to unlock, set up or disable the app lock. The window is marked
- * {@link WindowManager.LayoutParams#FLAG_SECURE} so its content never appears in screenshots or
- * the recent-apps overview.
+ * Fullscreen PIN entry screen used to unlock, set up or disable the app lock. Input relies on the
+ * system numeric keyboard ({@code numberPassword}); the window is marked {@link
+ * WindowManager.LayoutParams#FLAG_SECURE} so its content never appears in screenshots or the
+ * recent-apps overview.
  */
 public class PinLockActivity extends AppCompatActivity {
 
@@ -36,20 +41,16 @@ public class PinLockActivity extends AppCompatActivity {
     public static final int MODE_DISABLE = 2;
 
     private static final int PIN_LENGTH = 4;
-    private static final long SUBMIT_DELAY_MS = 150L;
 
     private int mode;
     private boolean chainToSetup;
     private int setupStage;
     private String firstEntry;
 
-    private final StringBuilder entered = new StringBuilder();
-
-    private View dotsContainer;
-    private ImageView[] dotViews;
     private TextView titleView;
-    private TextView errorView;
-    private ImageButton biometricButton;
+    private TextView subtitleView;
+    private EditText pinInput;
+    private Button biometricButton;
     private boolean biometricPromptShown;
 
     @Override
@@ -58,29 +59,38 @@ public class PinLockActivity extends AppCompatActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         setContentView(R.layout.activity_pin_lock);
 
-        titleView = findViewById(R.id.pin_lock_title);
-        errorView = findViewById(R.id.pin_lock_error);
-        dotsContainer = findViewById(R.id.pin_dots);
-        biometricButton = findViewById(R.id.btn_biometric);
-        dotViews =
-                new ImageView[] {
-                    findViewById(R.id.dot_0),
-                    findViewById(R.id.dot_1),
-                    findViewById(R.id.dot_2),
-                    findViewById(R.id.dot_3),
-                };
+        titleView = findViewById(R.id.pin_title);
+        subtitleView = findViewById(R.id.pin_subtitle);
+        pinInput = findViewById(R.id.pin_input);
+        biometricButton = findViewById(R.id.biometric_button);
 
-        bindDigit(R.id.btn_key_0, '0');
-        bindDigit(R.id.btn_key_1, '1');
-        bindDigit(R.id.btn_key_2, '2');
-        bindDigit(R.id.btn_key_3, '3');
-        bindDigit(R.id.btn_key_4, '4');
-        bindDigit(R.id.btn_key_5, '5');
-        bindDigit(R.id.btn_key_6, '6');
-        bindDigit(R.id.btn_key_7, '7');
-        bindDigit(R.id.btn_key_8, '8');
-        bindDigit(R.id.btn_key_9, '9');
-        findViewById(R.id.btn_delete).setOnClickListener(v -> onDeletePressed());
+        stylePinInput();
+
+        pinInput.addTextChangedListener(
+                new TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(
+                            final CharSequence s, final int start, final int count, final int after) {}
+
+                    @Override
+                    public void onTextChanged(
+                            final CharSequence s,
+                            final int start,
+                            final int before,
+                            final int count) {}
+
+                    @Override
+                    public void afterTextChanged(final Editable s) {
+                        if (s.length() > 0) {
+                            // Any new keystroke dismisses a previously shown error message.
+                            subtitleView.setVisibility(View.GONE);
+                        }
+                        if (s.length() == PIN_LENGTH) {
+                            submitPin(s.toString());
+                        }
+                    }
+                });
+
         biometricButton.setOnClickListener(v -> showBiometricPrompt());
 
         mode = getIntent().getIntExtra(EXTRA_MODE, MODE_UNLOCK);
@@ -93,6 +103,7 @@ public class PinLockActivity extends AppCompatActivity {
         }
         applyModeToUi();
         configureBiometricButton();
+        showSystemKeyboard();
     }
 
     @Override
@@ -106,56 +117,28 @@ public class PinLockActivity extends AppCompatActivity {
         super.onBackPressed();
     }
 
-    private void bindDigit(final int viewId, final char digit) {
-        final Button button = findViewById(viewId);
-        button.setOnClickListener(
-                v -> {
-                    errorView.setVisibility(View.GONE);
-                    onDigitPressed(digit);
-                });
-    }
-
-    private void onDigitPressed(final char digit) {
-        if (entered.length() >= PIN_LENGTH) {
-            return;
-        }
-        entered.append(digit);
-        updateDots();
-        if (entered.length() == PIN_LENGTH) {
-            dotsContainer.postDelayed(this::submitEnteredPin, SUBMIT_DELAY_MS);
-        }
-    }
-
-    private void onDeletePressed() {
-        if (entered.length() > 0) {
-            entered.deleteCharAt(entered.length() - 1);
-            updateDots();
-        }
-    }
-
-    private void submitEnteredPin() {
+    private void submitPin(final String value) {
         switch (mode) {
             case MODE_SETUP:
-                submitSetupPin();
+                submitSetupPin(value);
                 break;
             case MODE_DISABLE:
             case MODE_UNLOCK:
             default:
-                submitVerifyPin();
+                submitVerifyPin(value);
                 break;
         }
     }
 
-    private void submitSetupPin() {
+    private void submitSetupPin(final String value) {
         if (setupStage == 0) {
-            firstEntry = entered.toString();
-            entered.setLength(0);
-            updateDots();
+            firstEntry = value;
+            pinInput.setText("");
             setupStage = 1;
             titleView.setText(R.string.pin_confirm_title);
             return;
         }
-        if (firstEntry != null && entered.toString().equals(firstEntry)) {
+        if (firstEntry != null && value.equals(firstEntry)) {
             AppLockManager.setPin(this, firstEntry);
             setResult(Activity.RESULT_OK);
             finish();
@@ -167,8 +150,8 @@ public class PinLockActivity extends AppCompatActivity {
         titleView.setText(R.string.pin_setup_title);
     }
 
-    private void submitVerifyPin() {
-        if (!AppLockManager.verifyPin(this, entered.toString())) {
+    private void submitVerifyPin(final String value) {
+        if (!AppLockManager.verifyPin(this, value)) {
             showError(getString(R.string.pin_wrong));
             return;
         }
@@ -191,8 +174,8 @@ public class PinLockActivity extends AppCompatActivity {
     }
 
     private void applyModeToUi() {
-        entered.setLength(0);
-        errorView.setVisibility(View.GONE);
+        pinInput.setText("");
+        subtitleView.setVisibility(View.GONE);
         switch (mode) {
             case MODE_SETUP:
                 setupStage = 0;
@@ -208,7 +191,6 @@ public class PinLockActivity extends AppCompatActivity {
                 titleView.setText(R.string.pin_unlock_title);
                 break;
         }
-        updateDots();
     }
 
     private void configureBiometricButton() {
@@ -255,7 +237,7 @@ public class PinLockActivity extends AppCompatActivity {
                                 @Override
                                 public void onAuthenticationFailed() {
                                     // Keep the prompt open; the user can retry or fall back to
-                                    // the PIN keypad.
+                                    // the PIN input.
                                 }
                             });
             final BiometricPrompt.PromptInfo promptInfo =
@@ -272,36 +254,33 @@ public class PinLockActivity extends AppCompatActivity {
     }
 
     private void showError(final CharSequence message) {
-        errorView.setText(message);
-        errorView.setVisibility(View.VISIBLE);
+        pinInput.setText("");
+        subtitleView.setText(message);
+        subtitleView.setVisibility(View.VISIBLE);
         vibrateError();
-        shakeDots();
-        entered.setLength(0);
-        updateDots();
     }
 
-    private void updateDots() {
-        final int filledColor = resolveThemeColor(com.google.android.material.R.attr.colorPrimary);
-        final int emptyColor = resolveThemeColor(android.R.attr.colorControlNormal);
-        for (int i = 0; i < dotViews.length; i++) {
-            final ImageView dot = dotViews[i];
-            if (i < entered.length()) {
-                dot.setImageResource(R.drawable.ic_pin_dot_filled);
-                dot.setColorFilter(filledColor);
-            } else {
-                dot.setImageResource(R.drawable.ic_pin_dot_empty);
-                dot.setColorFilter(emptyColor);
-            }
-        }
+    private void showSystemKeyboard() {
+        pinInput.requestFocus();
+        pinInput.post(
+                () -> {
+                    final InputMethodManager manager =
+                            (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (manager != null) {
+                        manager.showSoftInput(pinInput, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                });
     }
 
-    private void shakeDots() {
-        dotsContainer.animate().cancel();
-        final ObjectAnimator shake =
-                ObjectAnimator.ofFloat(
-                        dotsContainer, View.TRANSLATION_X, 0f, -14f, 14f, -8f, 8f, 0f);
-        shake.setDuration(420L);
-        shake.start();
+    private void stylePinInput() {
+        final GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dpToPx(12f));
+        background.setStroke(
+                (int) dpToPx(2f),
+                ColorStateList.valueOf(
+                        resolveThemeColor(com.google.android.material.R.attr.colorPrimary)));
+        background.setColor(Color.TRANSPARENT);
+        pinInput.setBackground(background);
     }
 
     @SuppressWarnings("deprecation")
@@ -315,6 +294,11 @@ public class PinLockActivity extends AppCompatActivity {
         } else {
             vibrator.vibrate(60L);
         }
+    }
+
+    private float dpToPx(final float dps) {
+        return TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, dps, getResources().getDisplayMetrics());
     }
 
     private int resolveThemeColor(@AttrRes final int attr) {

@@ -217,7 +217,7 @@
             android:enableOnBackInvokedCallback="false"
             android:exported="false"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="stateAlwaysHidden" />
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
         <activity
             android:name=".ui.ScanActivity"
             android:enableOnBackInvokedCallback="false"

@@ -688,8 +688,8 @@
     <string name="app_lock_timeout_5_minutes">After 5 minutes</string>
     <string name="app_lock_timeout_restart_only">Only on restart</string>
     <string name="pin_unlock_title">Enter your PIN code</string>
-    <string name="pin_setup_title">Set a new PIN code</string>
-    <string name="pin_confirm_title">Re-enter your PIN code</string>
+    <string name="pin_setup_title">Create a new PIN code</string>
+    <string name="pin_confirm_title">Repeat the new PIN code</string>
     <string name="pin_disable_title">Enter your current PIN code</string>
     <string name="pin_wrong">Wrong PIN code, please try again</string>
     <string name="pin_mismatch">PIN codes did not match, please try again</string>
@@ -697,6 +697,7 @@
     <string name="pin_biometric_prompt_subtitle">Use your fingerprint to unlock</string>
     <string name="pin_delete_description">Delete last digit</string>
     <string name="pin_biometric_button_description">Unlock with fingerprint</string>
+    <string name="pin_use_fingerprint">Use fingerprint</string>
     <string name="encrypting_message">Encrypting message</string>
     <string name="not_fetching_history_retention_period">Not fetching messages due to local retention period.</string>
     <string name="transcoding_video">Compressing video</string>
