@@ -678,6 +678,25 @@
     </plurals>
     <string name="pref_automatically_delete_messages">Automatic message deletion</string>
     <string name="pref_automatically_delete_messages_description">Automatically delete messages from this device that are older than the configured time frame.</string>
+    <string name="pref_category_app_lock">App Lock</string>
+    <string name="pref_app_lock_enable">PIN-code protection</string>
+    <string name="pref_app_pin_change">Change PIN code</string>
+    <string name="pref_app_pin_biometric">Unlock with biometrics</string>
+    <string name="pref_app_lock_timeout">Auto-lock</string>
+    <string name="app_lock_timeout_immediately">Immediately</string>
+    <string name="app_lock_timeout_1_minute">After 1 minute</string>
+    <string name="app_lock_timeout_5_minutes">After 5 minutes</string>
+    <string name="app_lock_timeout_restart_only">Only on restart</string>
+    <string name="pin_unlock_title">Enter your PIN code</string>
+    <string name="pin_setup_title">Set a new PIN code</string>
+    <string name="pin_confirm_title">Re-enter your PIN code</string>
+    <string name="pin_disable_title">Enter your current PIN code</string>
+    <string name="pin_wrong">Wrong PIN code, please try again</string>
+    <string name="pin_mismatch">PIN codes did not match, please try again</string>
+    <string name="pin_biometric_prompt_title">Unlock Breeze</string>
+    <string name="pin_biometric_prompt_subtitle">Use your fingerprint to unlock</string>
+    <string name="pin_delete_description">Delete last digit</string>
+    <string name="pin_biometric_button_description">Unlock with fingerprint</string>
     <string name="encrypting_message">Encrypting message</string>
     <string name="not_fetching_history_retention_period">Not fetching messages due to local retention period.</string>
     <string name="transcoding_video">Compressing video</string>

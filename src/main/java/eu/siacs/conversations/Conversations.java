@@ -1,11 +1,14 @@
 package eu.siacs.conversations;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Bundle;
 import android.preference.PreferenceManager;
 import android.util.Log;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatDelegate;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.DynamicColorsOptions;
@@ -17,6 +20,7 @@ import de.gultsch.common.TrustManagers;
 import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.persistance.DatabaseBackend;
 import eu.siacs.conversations.services.EmojiInitializationService;
+import eu.siacs.conversations.utils.AppLockManager;
 import eu.siacs.conversations.utils.ExceptionHelper;
 import eu.siacs.conversations.utils.ThemeHelper;
 import java.io.IOException;
@@ -32,6 +36,8 @@ public class Conversations extends Application {
 
     @SuppressLint("StaticFieldLeak")
     private static Context CONTEXT;
+
+    private int startedActivitiesCount = 0;
 
     public static Context getContext() {
         return Conversations.CONTEXT;
@@ -73,6 +79,50 @@ public class Conversations extends Application {
         EmojiInitializationService.execute(getApplicationContext());
         ExceptionHelper.init(getApplicationContext());
         applyThemeSettings();
+        registerAppLockLifecycleTracking();
+    }
+
+    /**
+     * Tracks how many activities are currently started so {@link AppLockManager} can tell when the
+     * app really leaves the foreground (count drops to zero) instead of merely navigating between
+     * screens inside the app.
+     */
+    private void registerAppLockLifecycleTracking() {
+        registerActivityLifecycleCallbacks(
+                new ActivityLifecycleCallbacks() {
+                    @Override
+                    public void onActivityCreated(
+                            @NonNull final Activity activity, final Bundle savedInstanceState) {}
+
+                    @Override
+                    public void onActivityStarted(@NonNull final Activity activity) {
+                        startedActivitiesCount++;
+                        if (startedActivitiesCount == 1) {
+                            AppLockManager.onAppForegrounded();
+                        }
+                    }
+
+                    @Override
+                    public void onActivityResumed(@NonNull final Activity activity) {}
+
+                    @Override
+                    public void onActivityPaused(@NonNull final Activity activity) {}
+
+                    @Override
+                    public void onActivityStopped(@NonNull final Activity activity) {
+                        startedActivitiesCount = Math.max(0, startedActivitiesCount - 1);
+                        if (startedActivitiesCount == 0) {
+                            AppLockManager.onAppBackgrounded();
+                        }
+                    }
+
+                    @Override
+                    public void onActivitySaveInstanceState(
+                            @NonNull final Activity activity, @NonNull final Bundle outState) {}
+
+                    @Override
+                    public void onActivityDestroyed(@NonNull final Activity activity) {}
+                });
     }
 
     private static void installSecurityProvider() {

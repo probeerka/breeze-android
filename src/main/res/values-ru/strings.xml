@@ -670,6 +670,25 @@
     </plurals>
     <string name="pref_automatically_delete_messages">Автоматическое удаление сообщений</string>
     <string name="pref_automatically_delete_messages_description">Автоматически удалять сообщения с этого устройства по прошествии заданного времени.</string>
+    <string name="pref_category_app_lock">Блокировка приложения</string>
+    <string name="pref_app_lock_enable">Защита ПИН-кодом</string>
+    <string name="pref_app_pin_change">Изменить ПИН-код</string>
+    <string name="pref_app_pin_biometric">Разблокировка по биометрии</string>
+    <string name="pref_app_lock_timeout">Автоблокировка</string>
+    <string name="app_lock_timeout_immediately">Сразу</string>
+    <string name="app_lock_timeout_1_minute">Через 1 минуту</string>
+    <string name="app_lock_timeout_5_minutes">Через 5 минут</string>
+    <string name="app_lock_timeout_restart_only">Только при перезапуске</string>
+    <string name="pin_unlock_title">Введите ПИН-код</string>
+    <string name="pin_setup_title">Создайте новый ПИН-код</string>
+    <string name="pin_confirm_title">Введите ПИН-код ещё раз</string>
+    <string name="pin_disable_title">Введите текущий ПИН-код</string>
+    <string name="pin_wrong">Неверный ПИН-код, попробуйте ещё раз</string>
+    <string name="pin_mismatch">ПИН-коды не совпадают, попробуйте ещё раз</string>
+    <string name="pin_biometric_prompt_title">Разблокировать Breeze</string>
+    <string name="pin_biometric_prompt_subtitle">Прикоснитесь к сканеру отпечатка пальца</string>
+    <string name="pin_delete_description">Удалить последнюю цифру</string>
+    <string name="pin_biometric_button_description">Разблокировать отпечатком пальца</string>
     <string name="encrypting_message">Зашифровать сообщение</string>
     <string name="not_fetching_history_retention_period">Сообщения не загружаются в соответствии с локальным сроком хранения.</string>
     <string name="transcoding_video">Сжатие видео</string>

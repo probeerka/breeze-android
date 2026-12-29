@@ -1,13 +1,19 @@
 package eu.siacs.conversations.ui.fragment.settings;
 
+import android.app.Activity;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.os.Bundle;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
+import androidx.preference.SwitchPreferenceCompat;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.common.base.Strings;
 import eu.siacs.conversations.AppSettings;
@@ -15,6 +21,8 @@ import eu.siacs.conversations.R;
 import eu.siacs.conversations.crypto.OmemoSetting;
 import eu.siacs.conversations.services.MemorizingTrustManager;
 import eu.siacs.conversations.services.QuickConversationsService;
+import eu.siacs.conversations.ui.PinLockActivity;
+import eu.siacs.conversations.utils.AppLockManager;
 import java.security.KeyStoreException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,6 +31,34 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
 
     private static final String REMOVE_TRUSTED_CERTIFICATES = "remove_trusted_certificates";
     private static final String SERVER_CONNECTION = "server_connection";
+    private static final String APP_PIN_CHANGE = "app_pin_change";
+
+    private static final int APP_LOCK_ACTION_NONE = 0;
+    private static final int APP_LOCK_ACTION_ENABLE = 1;
+    private static final int APP_LOCK_ACTION_DISABLE = 2;
+    private static final int APP_LOCK_ACTION_CHANGE = 3;
+
+    private SwitchPreferenceCompat appPinEnabledPref;
+    private SwitchPreferenceCompat appPinBiometricPref;
+    private Preference appPinChangePref;
+    private ListPreference appPinTimeoutPref;
+    private int pendingAppLockAction = APP_LOCK_ACTION_NONE;
+
+    private final ActivityResultLauncher<Intent> appLockLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    result -> {
+                        final boolean succeeded = result.getResultCode() == Activity.RESULT_OK;
+                        if (appPinEnabledPref != null) {
+                            if (pendingAppLockAction == APP_LOCK_ACTION_ENABLE) {
+                                appPinEnabledPref.setChecked(succeeded);
+                            } else if (pendingAppLockAction == APP_LOCK_ACTION_DISABLE) {
+                                appPinEnabledPref.setChecked(!succeeded);
+                            }
+                        }
+                        pendingAppLockAction = APP_LOCK_ACTION_NONE;
+                        updateAppLockUi();
+                    });
 
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
@@ -42,6 +78,17 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
         if (QuickConversationsService.isQuicksy()) {
             serverConnection.setVisible(false);
         }
+        appPinEnabledPref = findPreference(AppLockManager.KEY_PIN_ENABLED);
+        appPinBiometricPref = findPreference(AppLockManager.KEY_PIN_BIOMETRIC);
+        appPinChangePref = findPreference(APP_PIN_CHANGE);
+        appPinTimeoutPref = findPreference(AppLockManager.KEY_PIN_TIMEOUT_SEC);
+        if (appPinTimeoutPref != null) {
+            setValues(
+                    appPinTimeoutPref,
+                    R.array.app_lock_timeout_values,
+                    value -> appLockTimeoutName(requireContext(), value));
+        }
+        updateAppLockUi();
     }
 
     @Override
@@ -65,6 +112,12 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        updateAppLockUi();
+    }
+
+    @Override
     public void onStart() {
         super.onStart();
         requireActivity().setTitle(R.string.pref_title_security);
@@ -76,7 +129,60 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
             showRemoveCertificatesDialog();
             return true;
         }
+        if (AppLockManager.KEY_PIN_ENABLED.equals(preference.getKey())) {
+            if (AppLockManager.isPinEnabled(requireContext())) {
+                launchPinLockActivity(
+                        PinLockActivity.MODE_DISABLE, false, APP_LOCK_ACTION_DISABLE);
+            } else {
+                launchPinLockActivity(PinLockActivity.MODE_SETUP, false, APP_LOCK_ACTION_ENABLE);
+            }
+            return true;
+        }
+        if (APP_PIN_CHANGE.equals(preference.getKey())) {
+            launchPinLockActivity(PinLockActivity.MODE_DISABLE, true, APP_LOCK_ACTION_CHANGE);
+            return true;
+        }
         return super.onPreferenceTreeClick(preference);
+    }
+
+    private void launchPinLockActivity(
+            final int mode, final boolean chainToSetup, final int action) {
+        final Intent intent = new Intent(requireActivity(), PinLockActivity.class);
+        intent.putExtra(PinLockActivity.EXTRA_MODE, mode);
+        if (chainToSetup) {
+            intent.putExtra(PinLockActivity.EXTRA_CHAIN_TO_SETUP, true);
+        }
+        pendingAppLockAction = action;
+        appLockLauncher.launch(intent);
+    }
+
+    private void updateAppLockUi() {
+        if (appPinEnabledPref == null) {
+            return;
+        }
+        final boolean enabled = AppLockManager.isPinEnabled(requireContext());
+        final boolean biometricSupported = AppLockManager.isBiometricSupported(requireContext());
+        if (appPinChangePref != null) {
+            appPinChangePref.setEnabled(enabled);
+        }
+        if (appPinBiometricPref != null) {
+            appPinBiometricPref.setVisible(enabled && biometricSupported);
+            if (!biometricSupported) {
+                appPinBiometricPref.setChecked(false);
+            }
+        }
+    }
+
+    private static String appLockTimeoutName(final Context context, final int value) {
+        return switch (value) {
+            case AppLockManager.TIMEOUT_ONE_MINUTE ->
+                    context.getString(R.string.app_lock_timeout_1_minute);
+            case AppLockManager.TIMEOUT_FIVE_MINUTES ->
+                    context.getString(R.string.app_lock_timeout_5_minutes);
+            case AppLockManager.TIMEOUT_RESTART_ONLY ->
+                    context.getString(R.string.app_lock_timeout_restart_only);
+            default -> context.getString(R.string.app_lock_timeout_immediately);
+        };
     }
 
     private void showRemoveCertificatesDialog() {

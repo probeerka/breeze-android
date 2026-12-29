@@ -213,6 +213,12 @@
             android:label="@string/scheduled_messages_title"
             android:exported="false" />
         <activity
+            android:name=".ui.PinLockActivity"
+            android:enableOnBackInvokedCallback="false"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+        <activity
             android:name=".ui.ScanActivity"
             android:enableOnBackInvokedCallback="false"
             android:screenOrientation="portrait"
