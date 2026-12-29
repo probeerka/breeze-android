@@ -1,12 +1,20 @@
 package eu.siacs.conversations.ui;
 
 import android.content.DialogInterface;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.LruCache;
 import android.util.Log;
 import android.util.Xml;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -15,6 +23,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
+import androidx.core.widget.ImageViewCompat;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.common.base.Strings;
 import com.google.common.util.concurrent.FutureCallback;
@@ -24,23 +34,32 @@ import eu.siacs.conversations.R;
 import eu.siacs.conversations.entities.Account;
 import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.Message;
+import eu.siacs.conversations.http.AesGcmURL;
 import eu.siacs.conversations.ui.adapter.MessageAdapter;
 import eu.siacs.conversations.ui.util.DateSeparator;
 import eu.siacs.conversations.xmpp.Jid;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager;
 import eu.siacs.conversations.xmpp.manager.ScheduledMessageManager.ScheduledEntry;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 import java.io.IOException;
 import java.io.StringReader;
 import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Standalone screen listing the messages this account has scheduled on the server for a single
@@ -68,6 +87,23 @@ public class ScheduledMessagesActivity extends XmppActivity {
     private Conversation conversation;
     private Account account;
     private ScheduledMessageManager manager;
+
+    // Thumbnail pipeline for image entries: plain http(s) OOB URLs are decoded on a
+    // worker thread and kept in a memory cache; aesgcm:// (OMEMO) attachments cannot be
+    // previewed without downloading and decrypting the whole file, so they get a
+    // placeholder card instead
+    private static final int THUMBNAIL_MAX_BYTES = 20 * 1024 * 1024;
+    private static final List<String> IMAGE_EXTENSIONS =
+            Arrays.asList(".jpg", ".jpeg", ".png", ".webp", ".gif");
+    private final LruCache<String, Bitmap> thumbnailCache =
+            new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / 8)) {
+                @Override
+                protected int sizeOf(final String key, final Bitmap bitmap) {
+                    return bitmap.getByteCount();
+                }
+            };
+    private final ExecutorService thumbnailExecutor = Executors.newCachedThreadPool();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(final Bundle savedInstanceState) {
@@ -126,11 +162,30 @@ public class ScheduledMessagesActivity extends XmppActivity {
                                     };
                             view.setOnClickListener(clickListener);
                             view.setOnLongClickListener(longClickListener);
-                            for (final int id : new int[] {R.id.message_box, R.id.message_body}) {
+                            for (final int id :
+                                    new int[] {
+                                        R.id.message_box, R.id.message_body, R.id.message_image
+                                    }) {
                                 final View inner = view.findViewById(id);
                                 if (inner != null) {
                                     inner.setOnClickListener(clickListener);
                                     inner.setOnLongClickListener(longClickListener);
+                                }
+                            }
+                            // Image entries: the adapter renders a download button because
+                            // the virtual message has no local file; swap it for an inline
+                            // thumbnail loaded straight from the OOB URL
+                            if (message.getType() == Message.TYPE_IMAGE
+                                    && !Strings.isNullOrEmpty(entry.oobUrl)) {
+                                final View downloadButton =
+                                        view.findViewById(R.id.download_button);
+                                if (downloadButton != null) {
+                                    downloadButton.setVisibility(View.GONE);
+                                }
+                                final ImageView image = view.findViewById(R.id.message_image);
+                                if (image != null) {
+                                    image.setVisibility(View.VISIBLE);
+                                    bindScheduledThumbnail(image, entry.oobUrl);
                                 }
                             }
                         }
@@ -142,6 +197,13 @@ public class ScheduledMessagesActivity extends XmppActivity {
 
     @Override
     protected void refreshUiReal() {}
+
+    @Override
+    protected void onDestroy() {
+        thumbnailExecutor.shutdownNow();
+        thumbnailCache.evictAll();
+        super.onDestroy();
+    }
 
     @Override
     protected void onBackendConnected() {
@@ -298,10 +360,40 @@ public class ScheduledMessagesActivity extends XmppActivity {
         if (!Strings.isNullOrEmpty(entry.oobUrl)) {
             final Message.FileParams fileParams = new Message.FileParams();
             fileParams.url = entry.oobUrl;
+            if (isImageUrl(entry.oobUrl)) {
+                // Mark image entries as TYPE_IMAGE so the adapter skips the
+                // "check size" download button; the preview itself is rendered
+                // in getView() via bindScheduledThumbnail()
+                message.setType(Message.TYPE_IMAGE);
+                fileParams.size = 1L;
+            }
             message.setFileParams(fileParams);
             message.setOob(true);
         }
         return message;
+    }
+
+    /** True when the OOB URL points at a plain image file (query and fragment ignored). */
+    private static boolean isImageUrl(final String url) {
+        if (Strings.isNullOrEmpty(url)) {
+            return false;
+        }
+        String path = url;
+        final int fragment = path.indexOf('#');
+        if (fragment >= 0) {
+            path = path.substring(0, fragment);
+        }
+        final int query = path.indexOf('?');
+        if (query >= 0) {
+            path = path.substring(0, query);
+        }
+        final String lower = path.toLowerCase(Locale.US);
+        for (final String extension : IMAGE_EXTENSIONS) {
+            if (lower.endsWith(extension)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Text of a scheduled entry: body, then the embedded message XML, then preview, then OOB URL. */
@@ -344,6 +436,125 @@ public class ScheduledMessagesActivity extends XmppActivity {
     private static String formatDeliverAt(final long deliverAtUnixSec) {
         return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault())
                 .format(new Date(deliverAtUnixSec * 1000L));
+    }
+
+    /**
+     * Renders the thumbnail of a scheduled media entry into {@code imageView}. Plain http(s)
+     * URLs are decoded on a worker thread and kept in {@link #thumbnailCache}; aesgcm://
+     * (OMEMO) attachments would require downloading and decrypting the whole file, so they
+     * get a placeholder card instead.
+     */
+    private void bindScheduledThumbnail(final ImageView imageView, final String url) {
+        // Tag guards against recycled rows: the async result is only applied while the
+        // view still shows the same entry
+        imageView.setTag(R.id.message_image, url);
+        if (url.toLowerCase(Locale.US).startsWith(AesGcmURL.PROTOCOL_NAME + "://")) {
+            showEncryptedImagePlaceholder(imageView);
+            return;
+        }
+        final Bitmap cached = thumbnailCache.get(url);
+        if (cached != null) {
+            applyScheduledThumbnail(imageView, cached);
+            return;
+        }
+        showEncryptedImagePlaceholder(imageView);
+        thumbnailExecutor.execute(
+                () -> {
+                    Bitmap bitmap = null;
+                    try {
+                        bitmap = downloadThumbnail(url);
+                    } catch (final IOException e) {
+                        Log.d(Config.LOGTAG, "unable to load scheduled message thumbnail", e);
+                    }
+                    final Bitmap result = bitmap;
+                    if (result != null) {
+                        thumbnailCache.put(url, result);
+                    }
+                    mainHandler.post(
+                            () -> {
+                                if (result != null
+                                        && url.equals(imageView.getTag(R.id.message_image))) {
+                                    applyScheduledThumbnail(imageView, result);
+                                }
+                            });
+                });
+    }
+
+    /** Neutral card shown while loading and for OMEMO-encrypted attachments. */
+    private void showEncryptedImagePlaceholder(final ImageView imageView) {
+        imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        ImageViewCompat.setImageTintList(
+                imageView,
+                ColorStateList.valueOf(
+                        MaterialColors.getColor(
+                                imageView, com.google.android.material.R.attr.colorOnSurface)));
+        imageView.setImageResource(R.drawable.ic_image_48dp);
+    }
+
+    /** Shows a decoded thumbnail and sizes the view to it, capped at the preview width. */
+    private void applyScheduledThumbnail(final ImageView imageView, final Bitmap bitmap) {
+        imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        imageView.setImageBitmap(bitmap);
+        final int target = (int) getResources().getDimension(R.dimen.image_preview_width);
+        final int width = bitmap.getWidth();
+        final int height = bitmap.getHeight();
+        final int scaledWidth;
+        final int scaledHeight;
+        if (width >= height) {
+            scaledWidth = Math.min(width, target);
+            scaledHeight = (int) ((double) height * scaledWidth / width);
+        } else {
+            scaledHeight = Math.min(height, target);
+            scaledWidth = (int) ((double) width * scaledHeight / height);
+        }
+        imageView.setLayoutParams(new LinearLayout.LayoutParams(scaledWidth, scaledHeight));
+    }
+
+    /** Downloads a remote image and decodes it, sampling down to the preview size. */
+    private Bitmap downloadThumbnail(final String url) throws IOException {
+        final HttpUrl httpUrl = HttpUrl.parse(url);
+        if (httpUrl == null) {
+            return null;
+        }
+        final OkHttpClient client =
+                xmppConnectionService.getHttpConnectionManager()
+                        .buildHttpClient(httpUrl, account, 10, false);
+        final Request request = new Request.Builder().url(httpUrl).get().build();
+        try (final Response response = client.newCall(request).execute()) {
+            final ResponseBody body = response.body();
+            if (!response.isSuccessful()
+                    || body == null
+                    || body.contentLength() > THUMBNAIL_MAX_BYTES) {
+                return null;
+            }
+            final byte[] bytes = body.bytes();
+            final BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return null;
+            }
+            final BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize =
+                    calcInSampleSize(
+                            bounds.outWidth,
+                            bounds.outHeight,
+                            (int) getResources().getDimension(R.dimen.image_preview_width));
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        }
+    }
+
+    /** Mirrors FileBackend.calcSampleSize: largest power-of-two sample that stays above target. */
+    private static int calcInSampleSize(final int width, final int height, final int target) {
+        int inSampleSize = 1;
+        if (width > target || height > target) {
+            int halfWidth = width / 2;
+            int halfHeight = height / 2;
+            while ((halfHeight / inSampleSize) > target && (halfWidth / inSampleSize) > target) {
+                inSampleSize *= 2;
+            }
+        }
+        return inSampleSize;
     }
 
     /** Wire message for cancel + re-schedule operations; keeps the original encryption. */
