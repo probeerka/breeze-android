@@ -136,9 +136,18 @@ public class MessageGenerator extends AbstractGenerator {
         String content;
         if (message.hasFileOnRemoteHost()) {
             final Message.FileParams fileParams = message.getFileParams();
+            final String caption = message.getMediaCaption();
+            final boolean hasCaption = caption != null && !caption.isEmpty();
 
             if (message.getFallbacks(Namespace.OOB).isEmpty()) {
-                if (message.getBody().equals("")) {
+                if (hasCaption) {
+                    // Encode the caption into the body so clients without <desc> support still see
+                    // both the caption and the link: "caption\nurl".
+                    message.setBody(caption + "\n" + fileParams.url);
+                    final var fallback = new Element("fallback", "urn:xmpp:fallback:0").setAttribute("for", Namespace.OOB);
+                    fallback.addChild("body", "urn:xmpp:fallback:0");
+                    message.addPayload(fallback);
+                } else if (message.getBody().equals("")) {
                     message.setBody(fileParams.url);
                     final var fallback = new Element("fallback", "urn:xmpp:fallback:0").setAttribute("for", Namespace.OOB);
                     fallback.addChild("body", "urn:xmpp:fallback:0");
@@ -155,7 +164,11 @@ public class MessageGenerator extends AbstractGenerator {
             }
 
             packet = preparePacket(message, false);
-            packet.addChild("x", Namespace.OOB).addChild("url").setContent(fileParams.url);
+            final var oob = packet.addChild("x", Namespace.OOB);
+            oob.addChild("url").setContent(fileParams.url);
+            if (hasCaption) {
+                oob.addChild("desc").setContent(caption);
+            }
         }
         if (message.getRawBody() != null) packet.setBody(message.getRawBody());
         return packet;

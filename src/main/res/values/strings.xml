@@ -548,6 +548,7 @@
     <string name="correct_message">Correct message</string>
     <string name="retract_message">Retract message</string>
     <string name="send_corrected_message">Send corrected message</string>
+    <string name="add_caption_hint">Add a caption…</string>
     <string name="no_keys_just_confirm">You have already trusted this persons fingerprint. By selecting “Done” you are just confirming that %s is part of this group chat.</string>
     <string name="this_account_is_disabled">You have disabled this account</string>
     <string name="this_account_is_logged_out">You have logged out of this account</string>

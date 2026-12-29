@@ -1068,6 +1068,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             String text,
             final BubbleColor bubbleColor) {
         displayTextMessage(viewHolder, message, bubbleColor);
+        applyMediaCaption(viewHolder, message, bubbleColor);
         viewHolder.image().setVisibility(View.GONE);
         List<Element> thumbs = message.getFileParams() != null ? message.getFileParams().getThumbnails() : null;
         if (thumbs != null && !thumbs.isEmpty()) {
@@ -1212,6 +1213,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             final Message message,
             final BubbleColor bubbleColor) {
         displayTextMessage(viewHolder, message, bubbleColor);
+        applyMediaCaption(viewHolder, message, bubbleColor);
         viewHolder.image().setVisibility(View.GONE);
         viewHolder.audioPlayer().setVisibility(View.GONE);
         viewHolder.downloadButton().setVisibility(View.VISIBLE);
@@ -1279,11 +1281,35 @@ public class MessageAdapter extends ArrayAdapter<Message> {
         viewHolder.downloadButton().setOnClickListener(v -> showLocation(message));
     }
 
+    /**
+     * Renders the caption of a media message (image/file/audio) inside the bubble: when a caption
+     * is present it is shown in the {@code messageBody} TextView below the preview / file card,
+     * otherwise the body is hidden. Called after {@link #displayTextMessage} so recycled views are
+     * corrected for both cases (a reused row must not keep a stale caption).
+     */
+    private void applyMediaCaption(
+            final BubbleMessageItemViewHolder viewHolder,
+            final Message message,
+            final BubbleColor bubbleColor) {
+        final String caption = message.getMediaCaption();
+        if (caption != null && !caption.isEmpty()) {
+            viewHolder.messageBody().setVisibility(View.VISIBLE);
+            viewHolder.messageBody().setTextIsSelectable(false);
+            setTextColor(viewHolder.messageBody(), bubbleColor);
+            viewHolder.messageBody().setTypeface(null, Typeface.NORMAL);
+            viewHolder.messageBody().setText(new SpannableString(caption));
+        } else {
+            viewHolder.messageBody().setVisibility(View.GONE);
+            viewHolder.messageBody().setText("");
+        }
+    }
+
     private void displayAudioMessage(
             final BubbleMessageItemViewHolder viewHolder,
             Message message,
             final BubbleColor bubbleColor) {
         displayTextMessage(viewHolder, message, bubbleColor);
+        applyMediaCaption(viewHolder, message, bubbleColor);
         viewHolder.image().setVisibility(View.GONE);
         viewHolder.downloadButton().setVisibility(View.GONE);
         final RelativeLayout audioPlayer = viewHolder.audioPlayer();
@@ -1297,6 +1323,7 @@ public class MessageAdapter extends ArrayAdapter<Message> {
             final Message message,
             final BubbleColor bubbleColor) {
         displayTextMessage(viewHolder, message, bubbleColor);
+        applyMediaCaption(viewHolder, message, bubbleColor);
         viewHolder.downloadButton().setVisibility(View.GONE);
         viewHolder.audioPlayer().setVisibility(View.GONE);
         viewHolder.image().setVisibility(View.VISIBLE);

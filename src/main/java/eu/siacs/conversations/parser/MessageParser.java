@@ -435,6 +435,7 @@ public class MessageParser extends AbstractParser
 
         Element replaceElement = packet.findChild("replace", "urn:xmpp:message-correct:0");
         Set<Message.FileParams> attachments = new LinkedHashSet<>();
+        String oobDesc = null;
         for (Element child : packet.getChildren()) {
             // SIMS first so they get preference in the set
             if (child.getName().equals("reference") && child.getNamespace().equals("urn:xmpp:reference:0")) {
@@ -446,6 +447,8 @@ public class MessageParser extends AbstractParser
         for (Element child : packet.getChildren()) {
             if (child.getName().equals("x") && child.getNamespace().equals(Namespace.OOB)) {
                 attachments.add(new Message.FileParams(child));
+                final String desc = child.findChildContent("desc", Namespace.OOB);
+                if (desc != null && !desc.isEmpty()) oobDesc = desc;
             }
         }
         String replacementId = replaceElement == null ? null : replaceElement.getAttribute("id");
@@ -816,6 +819,27 @@ public class MessageParser extends AbstractParser
                 message.setFileParams(attachments.iterator().next());
                 if (CryptoHelper.isPgpEncryptedUrl(message.getFileParams().url)) {
                     message.setEncryption(Message.ENCRYPTION_DECRYPTED);
+                }
+                // Media caption: prefer <desc> from the OOB element, otherwise decode a
+                // "caption\nurl" body suffix. Encode the caption back into the body so it
+                // survives persistence (the transient field alone would not).
+                final String url = message.getFileParams().url;
+                String caption = null;
+                if (oobDesc != null && !oobDesc.isEmpty()) {
+                    caption = oobDesc;
+                } else {
+                    final String b = message.getBody();
+                    if (url != null && !url.isEmpty() && b != null && b.endsWith("\n" + url)) {
+                        final String prefix = b.substring(0, b.length() - url.length() - 1);
+                        if (!prefix.isEmpty()) caption = prefix;
+                    }
+                }
+                if (caption != null) {
+                    message.setMediaCaption(caption);
+                    final String b = message.getBody();
+                    if (url != null && !url.isEmpty() && (b == null || b.isEmpty() || b.equals(url))) {
+                        message.setBody(caption + "\n" + url);
+                    }
                 }
             }
             message.markable = packet.hasExtension(Markable.class);
