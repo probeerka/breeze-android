@@ -40,6 +40,15 @@ public class ScheduledItem extends Extension {
     }
 
     /**
+     * Delivery trigger reported by the server, or null for time-based delivery.
+     * {@code "online"} means the message waits for the recipient's next available presence.
+     */
+    @Nullable
+    public String getTrigger() {
+        return this.getAttribute("trigger");
+    }
+
+    /**
      * The full {@code <message/>} stanza embedded by the server: the primary data source for
      * the scheduled messages screen (body text, OOB attachments, encryption payloads).
      *

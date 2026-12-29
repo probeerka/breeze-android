@@ -93,7 +93,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:layout_toStartOf="@+id/vibrate_toggle_button"
+                        android:layout_toStartOf="@+id/scheduled_queue_button"
                         android:layout_toEndOf="@+id/thread_identicon_layout"
                         android:background="@drawable/background_message_bubble"
                         android:backgroundTint="?colorTertiaryContainer"
@@ -187,6 +187,37 @@
                             android:contentDescription="Thread Locked" />
 
                     </RelativeLayout>
+
+                    <FrameLayout
+                        android:id="@+id/scheduled_queue_button"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:layout_toStartOf="@+id/vibrate_toggle_button"
+                        android:layout_centerVertical="true"
+                        android:layout_marginStart="2dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:clipChildren="false"
+                        android:contentDescription="@string/scheduled_messages"
+                        android:focusable="true"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/schedule_message" />
+
+                        <TextView
+                            android:id="@+id/scheduled_queue_badge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="top|end"
+                            android:textAppearance="?textAppearanceLabelSmall"
+                            android:textColor="?colorPrimary"
+                            android:textStyle="bold"
+                            tools:text="3" />
+                    </FrameLayout>
 
                     <ImageButton
                         android:id="@+id/vibrate_toggle_button"

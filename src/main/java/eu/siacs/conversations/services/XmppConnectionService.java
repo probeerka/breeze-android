@@ -117,6 +117,7 @@ import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
+import com.google.common.util.concurrent.SettableFuture;
 import eu.siacs.conversations.AppSettings;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.Conversations;
@@ -143,6 +144,7 @@ import eu.siacs.conversations.generator.AbstractGenerator;
 import eu.siacs.conversations.generator.IqGenerator;
 import eu.siacs.conversations.generator.MessageGenerator;
 import eu.siacs.conversations.http.HttpConnectionManager;
+import eu.siacs.conversations.http.HttpUploadConnection;
 import eu.siacs.conversations.http.ServiceOutageStatus;
 import eu.siacs.conversations.parser.IqParser;
 import eu.siacs.conversations.persistance.DatabaseBackend;
@@ -626,6 +628,65 @@ public class XmppConnectionService extends Service {
         final var future = submitAttachToConversation(uri, type, message);
         return Futures.transformAsync(
                 future, v -> encryptIfNeededAndSend(message), MoreExecutors.directExecutor());
+    }
+
+    /**
+     * Prepares a transient file message from {@code uri} and uploads it via HTTP File Upload
+     * (XEP-0363) without sending or persisting anything. Used for scheduled media messages:
+     * once the future completes with the uploaded message (file params carrying the download
+     * URL, aesgcm:// when the conversation is OMEMO-encrypted), the caller hands it to
+     * ScheduledMessageManager to be scheduled as an OOB stanza. Mirrors the local-file
+     * preparation of AttachFileToConversationRunnable#processAsFile.
+     */
+    public ListenableFuture<Message> uploadAttachmentForScheduling(
+            final Conversation conversation, final Uri uri, final String type) {
+        final SettableFuture<Message> result = SettableFuture.create();
+        final Message message = new Message(conversation, "", conversation.getNextEncryption());
+        if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
+            message.setEncryption(Message.ENCRYPTION_DECRYPTED);
+        }
+        message.setThread(conversation.getThread());
+        if (!Message.configurePrivateFileMessage(message)) {
+            message.setCounterpart(conversation.getNextCounterpart());
+            message.setType(Message.TYPE_FILE);
+        }
+        FILE_ATTACHMENT_EXECUTOR.execute(
+                () -> {
+                    try {
+                        final String path = getFileBackend().getOriginalPath(uri);
+                        if ("https".equals(uri.getScheme())) {
+                            // Already a remote URL: nothing to upload
+                            message.getFileParams().url = uri.toString();
+                            message.getFileParams().setMediaType(type);
+                            result.set(message);
+                            return;
+                        }
+                        if (path != null && !FileBackend.isPathBlacklisted(path)) {
+                            message.setRelativeFilePath(path);
+                        } else {
+                            getFileBackend().copyFileToPrivateStorage(message, uri, type);
+                        }
+                        getFileBackend().updateFileParams(message);
+                        getHttpConnectionManager()
+                                .createNewUploadConnectionForScheduling(
+                                        message,
+                                        new HttpUploadConnection.UploadResultCallback() {
+                                            @Override
+                                            public void onUploaded(final String downloadUrl) {
+                                                result.set(message);
+                                            }
+
+                                            @Override
+                                            public void onFailed(final String errorMessage) {
+                                                result.setException(
+                                                        new RuntimeException(errorMessage));
+                                            }
+                                        });
+                    } catch (final Exception e) {
+                        result.setException(e);
+                    }
+                });
+        return result;
     }
 
     private ListenableFuture<Void> submitAttachToConversation(
