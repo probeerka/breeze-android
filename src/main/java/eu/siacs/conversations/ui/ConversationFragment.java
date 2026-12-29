@@ -324,6 +324,11 @@ public class ConversationFragment extends XmppFragment
     // Set by a long-press on the send button to send the current text message once with
     // <notify mode="vibrate"/> without changing the conversation's persistent vibrateOnly state.
     private boolean mSendOnceWithVibrate = false;
+    // Caption typed in the input field while media attachments are pending. Consumed by
+    // commitAttachments()/scheduleAttachmentsOnServer() and attached to the first media
+    // attachment so the text is not sent as a separate second message.
+    @Nullable
+    private String mPendingMediaCaption = null;
     private int identiconWidth = -1;
     private File savingAsSticker = null;
     private EmojiSearch emojiSearch = null;
@@ -956,7 +961,7 @@ public class ConversationFragment extends XmppFragment
         // TODO add callback to potentially show PGP errors
     }
 
-    private void attachFileToConversation(Conversation conversation, Uri uri, String type, Runnable next) {
+    private void attachFileToConversation(Conversation conversation, Uri uri, String type, @Nullable String caption, Runnable next) {
         if (conversation == null) {
             return;
         }
@@ -969,7 +974,7 @@ public class ConversationFragment extends XmppFragment
         final var future =
                 requireXmppActivity()
                         .xmppConnectionService
-                        .attachFileToConversation(conversation, uri, type, subject);
+                        .attachFileToConversation(conversation, uri, type, subject, null, null, caption);
         Futures.addCallback(
                 future,
                 new FutureCallback<>() {
@@ -998,7 +1003,7 @@ public class ConversationFragment extends XmppFragment
         toggleInputMethod();
     }
 
-    private void attachImageToConversation(Conversation conversation, Uri uri, String type, Runnable next) {
+    private void attachImageToConversation(Conversation conversation, Uri uri, String type, @Nullable String caption, Runnable next) {
         if (conversation == null) {
             return;
         }
@@ -1010,7 +1015,7 @@ public class ConversationFragment extends XmppFragment
         final var future =
                 requireXmppActivity()
                         .xmppConnectionService
-                        .attachImageToConversation(conversation, uri, type, subject);
+                        .attachImageToConversation(conversation, uri, type, subject, caption);
         Futures.addCallback(
                 future,
                 new FutureCallback<>() {
@@ -1128,6 +1133,15 @@ public class ConversationFragment extends XmppFragment
             // locations). The flag is cleared in messageSent() once the whole batch is launched.
             if (mSendOnceWithVibrate && conversation != null) {
                 conversation.setSendOnceVibrate(true);
+            }
+            // If the input field still holds text while media is attached, treat it as the
+            // caption for the first attachment instead of letting it become a separate message.
+            if (binding != null) {
+                final CharSequence captionText = binding.textinput.getText();
+                if (captionText != null && captionText.length() > 0) {
+                    mPendingMediaCaption = captionText.toString();
+                    binding.textinput.setText("");
+                }
             }
             commitAttachments();
             return;
@@ -1440,12 +1454,21 @@ public class ConversationFragment extends XmppFragment
         final PresenceSelector.OnPresenceSelected callback =
                 () -> {
                     final Iterator<Attachment> i = attachments.iterator();
+                    // The caption (if any) is attached to the first media attachment only.
+                    final String[] pendingCaption = {mPendingMediaCaption};
+                    mPendingMediaCaption = null;
                     final Runnable next = new Runnable() {
                         @Override
                         public void run() {
                             try {
                                 if (!i.hasNext()) return;
                                 final Attachment attachment = i.next();
+                                String caption = null;
+                                if (pendingCaption[0] != null
+                                        && attachment.getType() != Attachment.Type.LOCATION) {
+                                    caption = pendingCaption[0];
+                                    pendingCaption[0] = null;
+                                }
                                 if (attachment.getType() == Attachment.Type.LOCATION) {
                                         attachLocationToConversation(conversation, attachment.getUri());
                                     if (i.hasNext()) runOnUiThread(this);
@@ -1453,12 +1476,12 @@ public class ConversationFragment extends XmppFragment
                                     Log.d(
                                           Config.LOGTAG,
                                           "ConversationsActivity.commitAttachments() - attaching image to conversations. CHOOSE_IMAGE");
-                                    attachImageToConversation(conversation, attachment.getUri(), attachment.getMime(), this);
+                                    attachImageToConversation(conversation, attachment.getUri(), attachment.getMime(), caption, this);
                                 } else {
                                     Log.d(
                                           Config.LOGTAG,
                                           "ConversationsActivity.commitAttachments() - attaching file to conversations. CHOOSE_FILE/RECORD_VOICE/RECORD_VIDEO");
-                                    attachFileToConversation(conversation, attachment.getUri(), attachment.getMime(), this);
+                                    attachFileToConversation(conversation, attachment.getUri(), attachment.getMime(), caption, this);
                                 }
                                 i.remove();
                                 if (!i.hasNext()) messageSent();
@@ -2920,6 +2943,15 @@ public class ConversationFragment extends XmppFragment
         if (trustKeysIfNeeded(conversation, REQUEST_TRUST_KEYS_ATTACHMENTS)) {
             return;
         }
+        // Any text left in the input field becomes the caption of the first attachment so the
+        // scheduled OOB <message> carries both the download URL and the caption (<desc> + body).
+        if (binding != null) {
+            final CharSequence captionText = binding.textinput.getText();
+            if (captionText != null && captionText.length() > 0) {
+                mPendingMediaCaption = captionText.toString();
+                binding.textinput.setText("");
+            }
+        }
         // "When online" only makes sense for single conversations (a known recipient)
         final Runnable onWhenOnline =
                 conversation.getMode() == Conversation.MODE_SINGLE
@@ -2952,8 +2984,15 @@ public class ConversationFragment extends XmppFragment
         final List<Attachment> attachments =
                 new ArrayList<>(mediaPreviewAdapter.getAttachments());
         final List<ListenableFuture<String>> futures = new ArrayList<>();
+        // The pending caption (if any) is attached to the first uploaded attachment only.
+        String caption = mPendingMediaCaption;
+        mPendingMediaCaption = null;
+        boolean captionApplied = false;
         Toast.makeText(requireContext(), R.string.preparing_file, Toast.LENGTH_LONG).show();
         for (final Attachment attachment : attachments) {
+            final String attachmentCaption =
+                    (!captionApplied && caption != null) ? caption : null;
+            captionApplied = true;
             futures.add(
                     Futures.transformAsync(
                             requireXmppActivity()
@@ -2961,7 +3000,8 @@ public class ConversationFragment extends XmppFragment
                                     .uploadAttachmentForScheduling(
                                             conversation,
                                             attachment.getUri(),
-                                            attachment.getMime()),
+                                            attachment.getMime(),
+                                            attachmentCaption),
                             uploaded -> manager.scheduleMessage(uploaded, deliverAtUnixSec, trigger),
                             MoreExecutors.directExecutor()));
         }

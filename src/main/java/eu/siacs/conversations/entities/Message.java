@@ -196,6 +196,14 @@ public class Message extends AbstractEntity
     private Boolean isEmojisOnly = null;
     private Boolean treatAsDownloadable = null;
     private FileParams fileParams = null;
+    /**
+     * User-supplied caption for a media (image/file/audio) message. Transient: not stored in a
+     * dedicated column. Outgoing captions are encoded into {@link #body} as {@code caption + "\n" + url}
+     * by {@code MessageGenerator.generateChat}, so they survive persistence; incoming captions are
+     * decoded from {@code <desc>} or the body suffix by {@code MessageParser}. See
+     * {@link #getMediaCaption()} / {@link #setMediaCaption(String)}.
+     */
+    private String mediaCaption = null;
     private List<MucOptions.User> counterparts;
 
     protected Message(Conversational conversation) {
@@ -1636,6 +1644,50 @@ public class Message extends AbstractEntity
 
     public boolean needsUploading() {
         return isFileOrImage() && getFileParams().url == null;
+    }
+
+    /**
+     * Sets an explicit caption for a media message. Used by the outgoing flow before the remote
+     * URL is known; {@link #getMediaCaption()} prefers this value and otherwise decodes the caption
+     * from {@link #body} (format {@code caption + "\n" + url}) so it survives DB round-trips.
+     */
+    public synchronized void setMediaCaption(@Nullable final String caption) {
+        this.mediaCaption = caption == null || caption.isEmpty() ? null : caption;
+    }
+
+    /**
+     * Returns the caption of a media (image/file/audio/OOB) message, or {@code null} when absent.
+     * Prefers an explicitly set caption; otherwise extracts user text from {@link #body} when the
+     * body ends with {@code "\n" + fileParams.url} and carries non-empty text before it.
+     */
+    @Nullable
+    public synchronized String getMediaCaption() {
+        if (mediaCaption != null) return mediaCaption;
+        if (!isFileOrImage() && !isOOb()) return null;
+        final FileParams fp = fileParams;
+        final String url = fp == null ? null : fp.url;
+        final String b = this.body;
+        if (url == null || url.isEmpty() || b == null || b.isEmpty()) return null;
+        if (b.equals(url)) return null;
+        final String suffix = "\n" + url;
+        if (b.endsWith(suffix)) {
+            final String caption = b.substring(0, b.length() - suffix.length());
+            return caption.isEmpty() ? null : caption;
+        }
+        // Standalone caption: the outgoing flow persists the caption into the body before the
+        // remote URL is known (HTTP upload completes asynchronously), so the body may carry just
+        // the caption text. Never surface something that looks like a URL as a caption.
+        if (looksLikeUrl(b)) return null;
+        return b;
+    }
+
+    private static boolean looksLikeUrl(final String s) {
+        final String lower = s.toLowerCase(java.util.Locale.US);
+        return lower.startsWith("http://")
+                || lower.startsWith("https://")
+                || lower.startsWith("cid:")
+                || lower.startsWith("aesgcm://")
+                || lower.startsWith("ftp://");
     }
 
     @Override

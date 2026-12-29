@@ -369,6 +369,12 @@ public class ScheduledMessagesActivity extends XmppActivity {
             }
             message.setFileParams(fileParams);
             message.setOob(true);
+            // Surface the caption (from <desc> or a "caption\nurl" body) so the base adapter
+            // renders it below the thumbnail / file card instead of the raw URL.
+            final String caption = extractCaption(entry);
+            if (caption != null) {
+                message.setMediaCaption(caption);
+            }
         }
         return message;
     }
@@ -428,6 +434,52 @@ public class ScheduledMessagesActivity extends XmppActivity {
             }
         } catch (final XmlPullParserException | IOException e) {
             Log.w(Config.LOGTAG, "could not extract body from scheduled message xml", e);
+        }
+        return null;
+    }
+
+    /**
+     * Extracts the media caption of a scheduled entry: the {@code <desc>} of the embedded OOB
+     * element, or the user text of a {@code "caption\nurl"} body suffix. Returns {@code null}
+     * when the entry carries no caption.
+     */
+    @Nullable
+    private String extractCaption(final ScheduledEntry entry) {
+        final String desc = extractDescFromMessageXml(entry.messageXml);
+        if (!Strings.isNullOrEmpty(desc)) {
+            return desc;
+        }
+        final String body = entry.body;
+        final String url = entry.oobUrl;
+        if (!Strings.isNullOrEmpty(body)
+                && !Strings.isNullOrEmpty(url)
+                && body.endsWith("\n" + url)) {
+            final String prefix = body.substring(0, body.length() - url.length() - 1);
+            if (!prefix.isEmpty()) {
+                return prefix;
+            }
+        }
+        return null;
+    }
+
+    /** Extracts the {@code <desc>} (OOB caption) out of a serialized {@code <message/>} stanza. */
+    @Nullable
+    private static String extractDescFromMessageXml(final String messageXml) {
+        if (Strings.isNullOrEmpty(messageXml)) {
+            return null;
+        }
+        try {
+            final XmlPullParser parser = Xml.newPullParser();
+            parser.setInput(new StringReader(messageXml));
+            int eventType = parser.getEventType();
+            while (eventType != XmlPullParser.END_DOCUMENT) {
+                if (eventType == XmlPullParser.START_TAG && "desc".equals(parser.getName())) {
+                    return parser.nextText();
+                }
+                eventType = parser.next();
+            }
+        } catch (final XmlPullParserException | IOException e) {
+            Log.w(Config.LOGTAG, "could not extract desc from scheduled message xml", e);
         }
         return null;
     }
@@ -558,7 +610,8 @@ public class ScheduledMessagesActivity extends XmppActivity {
     }
 
     /** Wire message for cancel + re-schedule operations; keeps the original encryption. */
-    private Message buildReplacementMessage(final ScheduledEntry entry, final String text) {
+    private Message buildReplacementMessage(
+            final ScheduledEntry entry, final String text, @Nullable final String captionOverride) {
         if (Strings.isNullOrEmpty(text)) {
             return null;
         }
@@ -570,10 +623,15 @@ public class ScheduledMessagesActivity extends XmppActivity {
                         encryption >= 0 ? encryption : conversation.getNextEncryption());
         message.setThread(conversation.getThread());
         if (!Strings.isNullOrEmpty(entry.oobUrl)) {
-            // Media entry: let MessageGenerator rebuild <body>=url + <x oob> from the file
-            // params; passing the URL as plain body text would duplicate it in the stanza
+            // Media entry: let MessageGenerator rebuild <body>=caption\nurl + <x oob> (with
+            // <desc>) from the file params; passing the URL as plain body text would duplicate it
             message.setType(Message.TYPE_FILE);
-            if (text.equals(entry.oobUrl)) {
+            final String caption =
+                    captionOverride != null ? captionOverride : extractCaption(entry);
+            if (!Strings.isNullOrEmpty(caption)) {
+                message.setMediaCaption(caption);
+            }
+            if (text.equals(entry.oobUrl) || Strings.isNullOrEmpty(text)) {
                 message.setBody("");
             }
             final Message.FileParams fileParams = new Message.FileParams();
@@ -606,8 +664,11 @@ public class ScheduledMessagesActivity extends XmppActivity {
 
     /** Asks for a new text and replaces the scheduled message with it (cancel + re-schedule). */
     private void editText(final ScheduledEntry entry) {
+        final boolean isMedia = !Strings.isNullOrEmpty(entry.oobUrl);
         final EditText input = new EditText(this);
-        input.setText(Strings.nullToEmpty(resolveText(entry)));
+        // For media entries edit the caption itself rather than the raw body / download URL
+        final String initial = isMedia ? extractCaption(entry) : resolveText(entry);
+        input.setText(Strings.nullToEmpty(initial));
         input.setSelection(input.getText().length());
         final AlertDialog dialog =
                 new MaterialAlertDialogBuilder(this)
@@ -631,9 +692,12 @@ public class ScheduledMessagesActivity extends XmppActivity {
                                                 return;
                                             }
                                             dialog.dismiss();
+                                            // For media the edited text becomes the new caption;
+                                            // plain text messages keep a null override.
+                                            final String captionOverride = isMedia ? text : null;
                                             replaceScheduledMessage(
                                                     entry,
-                                                    buildReplacementMessage(entry, text),
+                                                    buildReplacementMessage(entry, text, captionOverride),
                                                     entry.deliverAtUnixSec,
                                                     entry.trigger);
                                         }));
@@ -651,7 +715,8 @@ public class ScheduledMessagesActivity extends XmppActivity {
                 entry.deliverAtUnixSec,
                 onWhenOnline,
                 deliverAtUnixSec -> {
-                    final Message replacement = buildReplacementMessage(entry, resolveText(entry));
+                    final Message replacement =
+                            buildReplacementMessage(entry, resolveText(entry), null);
                     if (replacement == null) {
                         Toast.makeText(this, R.string.scheduled_empty_text, Toast.LENGTH_SHORT)
                                 .show();
@@ -663,7 +728,8 @@ public class ScheduledMessagesActivity extends XmppActivity {
 
     /** Converts a scheduled entry to recipient-presence-triggered delivery. */
     private void rescheduleWhenOnline(final ScheduledEntry entry) {
-        final Message replacement = buildReplacementMessage(entry, resolveText(entry));
+        final Message replacement =
+                buildReplacementMessage(entry, resolveText(entry), null);
         if (replacement == null) {
             Toast.makeText(this, R.string.scheduled_empty_text, Toast.LENGTH_SHORT).show();
             return;
@@ -770,10 +836,15 @@ public class ScheduledMessagesActivity extends XmppActivity {
                         encryption >= 0 ? encryption : conversation.getNextEncryption());
         message.setThread(conversation.getThread());
         if (!Strings.isNullOrEmpty(entry.oobUrl)) {
-            // Media entry: rebuild <body>=url + <x oob> via MessageGenerator instead of sending
-            // the bare URL as plain text; clearing the duplicated body lets the generator own it
+            // Media entry: rebuild <body>=caption\nurl + <x oob> (with <desc>) via MessageGenerator
+            // instead of sending the bare URL as plain text; clearing the duplicated body lets the
+            // generator own it
             message.setType(Message.TYPE_FILE);
-            if (text.equals(entry.oobUrl)) {
+            final String caption = extractCaption(entry);
+            if (!Strings.isNullOrEmpty(caption)) {
+                message.setMediaCaption(caption);
+            }
+            if (text.equals(entry.oobUrl) || Strings.isNullOrEmpty(text)) {
                 message.setBody("");
             }
             final Message.FileParams fileParams = new Message.FileParams();

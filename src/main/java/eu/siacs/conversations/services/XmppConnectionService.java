@@ -594,6 +594,23 @@ public class XmppConnectionService extends Service {
         return encryptIfNeededAndSend(message);
     }
 
+    /**
+     * Attaches a media {@code caption} to a transient outgoing {@link Message}. Besides the
+     * transient field consumed by {@code MessageGenerator}, the caption is also written into the
+     * body when it is still empty: the HTTP-upload send path persists the message before the
+     * remote URL exists and its resend does not rewrite the body column, so the body is the only
+     * place that survives an app restart. {@code MessageGenerator} turns it into
+     * {@code caption + "\n" + url} on the wire.
+     */
+    private static void applyMediaCaption(final Message message, @Nullable final String caption) {
+        if (caption == null || caption.isEmpty()) return;
+        message.setMediaCaption(caption);
+        final String body = message.getBody();
+        if (body == null || body.isEmpty()) {
+            message.setBody(caption);
+        }
+    }
+
     public ListenableFuture<Void> attachFileToConversation(
             final Conversation conversation, final Uri uri, final String type, final String subject) {
         return attachFileToConversation(conversation, uri, type, subject, null, null);
@@ -606,6 +623,24 @@ public class XmppConnectionService extends Service {
             final String subject,
             @Nullable final String forwardFromJid,
             @Nullable final String forwardMessageUuid) {
+        return attachFileToConversation(
+                conversation, uri, type, subject, forwardFromJid, forwardMessageUuid, null);
+    }
+
+    /**
+     * Same as {@link #attachFileToConversation(Conversation, Uri, String, String, String, String)}
+     * but attaches an optional media {@code caption}. When non-empty, the caption is stored on the
+     * transient {@link Message} and emitted as {@code <desc>} plus a {@code caption\nurl} body by
+     * {@code MessageGenerator.generateChat}.
+     */
+    public ListenableFuture<Void> attachFileToConversation(
+            final Conversation conversation,
+            final Uri uri,
+            final String type,
+            final String subject,
+            @Nullable final String forwardFromJid,
+            @Nullable final String forwardMessageUuid,
+            @Nullable final String caption) {
         final Message message;
         if (conversation.getReplyTo() == null) {
             message = new Message(conversation, "", conversation.getNextEncryption());
@@ -617,6 +652,7 @@ public class XmppConnectionService extends Service {
             message.setEncryption(Message.ENCRYPTION_DECRYPTED);
         }
         if (subject != null && subject.length() > 0) message.setSubject(subject);
+        applyMediaCaption(message, caption);
         message.setThread(conversation.getThread());
         if (!Message.configurePrivateFileMessage(message)) {
             message.setCounterpart(conversation.getNextCounterpart());
@@ -640,8 +676,23 @@ public class XmppConnectionService extends Service {
      */
     public ListenableFuture<Message> uploadAttachmentForScheduling(
             final Conversation conversation, final Uri uri, final String type) {
+        return uploadAttachmentForScheduling(conversation, uri, type, null);
+    }
+
+    /**
+     * Same as {@link #uploadAttachmentForScheduling(Conversation, Uri, String)} but attaches an
+     * optional media {@code caption} to the transient {@link Message}. The caption is emitted as
+     * {@code <desc>} plus a {@code caption\nurl} body when the message is later scheduled as an
+     * OOB stanza by {@code ScheduledMessageManager}.
+     */
+    public ListenableFuture<Message> uploadAttachmentForScheduling(
+            final Conversation conversation,
+            final Uri uri,
+            final String type,
+            @Nullable final String caption) {
         final SettableFuture<Message> result = SettableFuture.create();
         final Message message = new Message(conversation, "", conversation.getNextEncryption());
+        applyMediaCaption(message, caption);
         if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
             message.setEncryption(Message.ENCRYPTION_DECRYPTED);
         }
@@ -702,9 +753,23 @@ public class XmppConnectionService extends Service {
 
     public ListenableFuture<Void> attachImageToConversation(
             final Conversation conversation, final Uri uri, final String type, final String subject) {
+        return attachImageToConversation(conversation, uri, type, subject, null);
+    }
+
+    /**
+     * Same as {@link #attachImageToConversation(Conversation, Uri, String, String)} but attaches an
+     * optional media {@code caption} (see {@link #attachFileToConversation}). The caption is
+     * forwarded to the file-attachment fallback paths and stored on the image {@link Message}.
+     */
+    public ListenableFuture<Void> attachImageToConversation(
+            final Conversation conversation,
+            final Uri uri,
+            final String type,
+            final String subject,
+            @Nullable final String caption) {
         final var messageUuid = FileBackend.getMessageUuid(this, uri);
         if (messageUuid.isPresent()) {
-            return attachFileToConversation(conversation, uri, type, subject);
+            return attachFileToConversation(conversation, uri, type, subject, null, null, caption);
         }
         final String mimeType = MimeUtils.guessMimeTypeFromUriAndMime(this, uri, type);
         final String compressPictures = getCompressPicturesPreference();
@@ -717,7 +782,7 @@ public class XmppConnectionService extends Service {
                     Config.LOGTAG,
                     conversation.getAccount().getJid().asBareJid()
                             + ": not compressing picture. sending as file");
-            return attachFileToConversation(conversation, uri, mimeType, subject);
+            return attachFileToConversation(conversation, uri, mimeType, subject, null, null, caption);
         }
         final Message message;
 
@@ -731,6 +796,7 @@ public class XmppConnectionService extends Service {
             message.setEncryption(Message.ENCRYPTION_DECRYPTED);
         }
         if (subject != null && subject.length() > 0) message.setSubject(subject);
+        applyMediaCaption(message, caption);
         message.setThread(conversation.getThread());
         if (!Message.configurePrivateFileMessage(message)) {
             message.setCounterpart(conversation.getNextCounterpart());
