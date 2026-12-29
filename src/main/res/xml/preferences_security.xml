@@ -57,6 +57,7 @@
         android:key="app_lock"
         android:title="@string/pref_category_app_lock">
         <SwitchPreferenceCompat
+            android:defaultValue="false"
             android:icon="@drawable/ic_lock_24dp"
             android:key="app_pin_enabled"
             android:title="@string/pref_app_lock_enable" />

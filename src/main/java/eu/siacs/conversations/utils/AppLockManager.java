@@ -3,6 +3,7 @@ package eu.siacs.conversations.utils;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.preference.PreferenceManager;
+import android.text.TextUtils;
 import androidx.biometric.BiometricManager;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,8 +22,12 @@ public final class AppLockManager {
     public static final String KEY_PIN_ENABLED = "app_pin_enabled";
     public static final String KEY_PIN_HASH = "app_pin_hash";
     public static final String KEY_PIN_SALT = "app_pin_salt";
+    public static final String KEY_PIN_LENGTH = "app_pin_length";
     public static final String KEY_PIN_TIMEOUT_SEC = "app_pin_timeout_sec";
     public static final String KEY_PIN_BIOMETRIC = "app_pin_biometric";
+
+    public static final int MIN_PIN_LENGTH = 4;
+    public static final int MAX_PIN_LENGTH = 12;
 
     /** Lock immediately when the app leaves the foreground. */
     public static final int TIMEOUT_IMMEDIATELY = 0;
@@ -45,7 +50,18 @@ public final class AppLockManager {
     }
 
     public static boolean isPinEnabled(final Context context) {
-        return prefs(context).getBoolean(KEY_PIN_ENABLED, false);
+        final SharedPreferences preferences = prefs(context);
+        if (!preferences.getBoolean(KEY_PIN_ENABLED, false)) {
+            return false;
+        }
+        final String hash = preferences.getString(KEY_PIN_HASH, null);
+        if (TextUtils.isEmpty(hash)) {
+            // An enabled flag without a usable hash means a half-finished setup; heal the state
+            // so the app never demands a PIN that was never stored.
+            preferences.edit().putBoolean(KEY_PIN_ENABLED, false).apply();
+            return false;
+        }
+        return true;
     }
 
     public static boolean isBiometricEnabled(final Context context) {
@@ -72,7 +88,15 @@ public final class AppLockManager {
         prefs(context).edit().putString(KEY_PIN_TIMEOUT_SEC, String.valueOf(timeoutSec)).apply();
     }
 
-    public static void setPin(final Context context, final String pin) {
+    /**
+     * Stores a new PIN. Accepts any digit string between {@link #MIN_PIN_LENGTH} and {@link
+     * #MAX_PIN_LENGTH} characters; the length is remembered so the unlock screen can auto-submit
+     * once all digits were entered. Returns false when the PIN is invalid.
+     */
+    public static boolean setPin(final Context context, final String pin) {
+        if (pin == null || pin.length() < MIN_PIN_LENGTH || pin.length() > MAX_PIN_LENGTH) {
+            return false;
+        }
         final byte[] saltBytes = new byte[16];
         new SecureRandom().nextBytes(saltBytes);
         final String salt = toHex(saltBytes);
@@ -80,9 +104,16 @@ public final class AppLockManager {
                 .edit()
                 .putString(KEY_PIN_SALT, salt)
                 .putString(KEY_PIN_HASH, hash(salt, pin))
+                .putInt(KEY_PIN_LENGTH, pin.length())
                 .putBoolean(KEY_PIN_ENABLED, true)
                 .apply();
         sUnlocked = true;
+        return true;
+    }
+
+    /** Length of the stored PIN, or 0 when unknown (e.g. set before length tracking existed). */
+    public static int getPinLength(final Context context) {
+        return prefs(context).getInt(KEY_PIN_LENGTH, 0);
     }
 
     public static void disablePin(final Context context) {
@@ -90,6 +121,7 @@ public final class AppLockManager {
                 .edit()
                 .remove(KEY_PIN_HASH)
                 .remove(KEY_PIN_SALT)
+                .remove(KEY_PIN_LENGTH)
                 .remove(KEY_PIN_BIOMETRIC)
                 .putBoolean(KEY_PIN_ENABLED, false)
                 .apply();

@@ -50,10 +50,17 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
                     result -> {
                         final boolean succeeded = result.getResultCode() == Activity.RESULT_OK;
                         if (appPinEnabledPref != null) {
-                            if (pendingAppLockAction == APP_LOCK_ACTION_ENABLE) {
-                                appPinEnabledPref.setChecked(succeeded);
-                            } else if (pendingAppLockAction == APP_LOCK_ACTION_DISABLE) {
-                                appPinEnabledPref.setChecked(!succeeded);
+                            // Sync from the real state: setPin/disablePin already persisted it.
+                            appPinEnabledPref.setChecked(
+                                    AppLockManager.isPinEnabled(requireContext()));
+                        }
+                        if (succeeded
+                                && pendingAppLockAction == APP_LOCK_ACTION_ENABLE
+                                && AppLockManager.isBiometricSupported(requireContext())) {
+                            // Offer biometric unlock by default right after setting up the PIN.
+                            AppLockManager.setBiometricEnabled(requireContext(), true);
+                            if (appPinBiometricPref != null) {
+                                appPinBiometricPref.setChecked(true);
                             }
                         }
                         pendingAppLockAction = APP_LOCK_ACTION_NONE;
@@ -82,6 +89,22 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
         appPinBiometricPref = findPreference(AppLockManager.KEY_PIN_BIOMETRIC);
         appPinChangePref = findPreference(APP_PIN_CHANGE);
         appPinTimeoutPref = findPreference(AppLockManager.KEY_PIN_TIMEOUT_SEC);
+        if (appPinEnabledPref != null) {
+            appPinEnabledPref.setChecked(AppLockManager.isPinEnabled(requireContext()));
+            appPinEnabledPref.setOnPreferenceChangeListener(
+                    (preference, newValue) -> {
+                        // The switch never persists directly: the PIN state changes only as a
+                        // result of PinLockActivity completing setup or disabling the lock.
+                        if (Boolean.TRUE.equals(newValue)) {
+                            launchPinLockActivity(
+                                    PinLockActivity.MODE_SETUP, false, APP_LOCK_ACTION_ENABLE);
+                        } else {
+                            launchPinLockActivity(
+                                    PinLockActivity.MODE_DISABLE, false, APP_LOCK_ACTION_DISABLE);
+                        }
+                        return false;
+                    });
+        }
         if (appPinTimeoutPref != null) {
             setValues(
                     appPinTimeoutPref,
@@ -114,6 +137,9 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (appPinEnabledPref != null) {
+            appPinEnabledPref.setChecked(AppLockManager.isPinEnabled(requireContext()));
+        }
         updateAppLockUi();
     }
 
@@ -127,15 +153,6 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     public boolean onPreferenceTreeClick(final Preference preference) {
         if (REMOVE_TRUSTED_CERTIFICATES.equals(preference.getKey())) {
             showRemoveCertificatesDialog();
-            return true;
-        }
-        if (AppLockManager.KEY_PIN_ENABLED.equals(preference.getKey())) {
-            if (AppLockManager.isPinEnabled(requireContext())) {
-                launchPinLockActivity(
-                        PinLockActivity.MODE_DISABLE, false, APP_LOCK_ACTION_DISABLE);
-            } else {
-                launchPinLockActivity(PinLockActivity.MODE_SETUP, false, APP_LOCK_ACTION_ENABLE);
-            }
             return true;
         }
         if (APP_PIN_CHANGE.equals(preference.getKey())) {

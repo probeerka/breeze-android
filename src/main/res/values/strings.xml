@@ -698,6 +698,8 @@
     <string name="pin_delete_description">Delete last digit</string>
     <string name="pin_biometric_button_description">Unlock with fingerprint</string>
     <string name="pin_use_fingerprint">Use fingerprint</string>
+    <string name="pin_continue">Continue</string>
+    <string name="pin_done">Done</string>
     <string name="encrypting_message">Encrypting message</string>
     <string name="not_fetching_history_retention_period">Not fetching messages due to local retention period.</string>
     <string name="transcoding_video">Compressing video</string>

@@ -690,6 +690,8 @@
     <string name="pin_delete_description">Удалить последнюю цифру</string>
     <string name="pin_biometric_button_description">Разблокировать отпечатком пальца</string>
     <string name="pin_use_fingerprint">Использовать отпечаток</string>
+    <string name="pin_continue">Продолжить</string>
+    <string name="pin_done">Готово</string>
     <string name="encrypting_message">Зашифровать сообщение</string>
     <string name="not_fetching_history_retention_period">Сообщения не загружаются в соответствии с локальным сроком хранения.</string>
     <string name="transcoding_video">Сжатие видео</string>

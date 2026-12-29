@@ -38,11 +38,22 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="24dp"
         android:gravity="center"
+        android:imeOptions="actionDone"
         android:inputType="numberPassword"
         android:letterSpacing="0.5"
-        android:maxLength="4"
+        android:maxLength="12"
         android:padding="12dp"
         android:textSize="28sp" />
+
+    <Button
+        android:id="@+id/pin_submit_button"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:enabled="false"
+        android:text="@string/pin_done"
+        android:textColor="?attr/colorPrimary" />
 
     <Button
         android:id="@+id/biometric_button"
