@@ -66,6 +66,9 @@
         <Preference
             android:key="app_pin_change"
             android:title="@string/pref_app_pin_change" />
+        <Preference
+            android:key="app_duress_pin"
+            android:title="@string/duress_pin_title" />
         <SwitchPreferenceCompat
             android:key="app_pin_biometric"
             android:title="@string/pref_app_pin_biometric" />
