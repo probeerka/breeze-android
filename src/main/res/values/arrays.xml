@@ -77,6 +77,22 @@
 		<item>2592000</item>
 		<item>15811200</item>
 	</integer-array>
+	<integer-array name="app_lock_timeout_values">
+		<item>0</item>
+		<item>60</item>
+		<item>300</item>
+		<item>-1</item>
+	</integer-array>
+	<string-array name="app_lock_mode_entries">
+		<item>@string/pref_lock_mode_off</item>
+		<item>@string/pref_lock_mode_system</item>
+		<item>@string/pref_lock_mode_pin</item>
+	</string-array>
+	<string-array name="app_lock_mode_values">
+		<item>off</item>
+		<item>system</item>
+		<item>pin</item>
+	</string-array>
 	<integer-array name="recurring_backup_values">
 		<item>0</item>
 		<item>86400</item>

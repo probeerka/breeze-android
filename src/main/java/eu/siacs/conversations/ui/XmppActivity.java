@@ -112,6 +112,7 @@ import eu.siacs.conversations.ui.util.PresenceSelector;
 import eu.siacs.conversations.ui.util.SettingsUtils;
 import eu.siacs.conversations.ui.util.SoftKeyboardUtils;
 import eu.siacs.conversations.utils.AccountUtils;
+import eu.siacs.conversations.utils.AppLockManager;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.SignupUtils;
 import eu.siacs.conversations.utils.ThemeHelper;
@@ -283,6 +284,7 @@ public abstract class XmppActivity extends ActionBarActivity {
         this.mUsingEnterKey = appSettings.isDisplayEnterKey();
         this.mUseTor = appSettings.isUseTor();
         this.mShowLastUserInteraction = appSettings.isBroadcastLastActivity();
+        maybeShowAppLock();
     }
 
     public void connectToBackend() {
@@ -1210,6 +1212,21 @@ public abstract class XmppActivity extends ActionBarActivity {
     protected void onResume() {
         super.onResume();
         SettingsUtils.applyScreenshotSetting(this);
+    }
+
+    /** Called from {@link #onStart()} only, so the lock check runs exactly once per foreground. */
+    private void maybeShowAppLock() {
+        // Never interrupt an ongoing call; the PIN is requested once the call screen closes.
+        if (this instanceof RtpSessionActivity) {
+            return;
+        }
+        if (!AppLockManager.isLockEnabled(this) || !AppLockManager.shouldRequirePin(this)) {
+            return;
+        }
+        final Intent intent = new Intent(this, PinLockActivity.class);
+        intent.putExtra(PinLockActivity.EXTRA_MODE, PinLockActivity.MODE_UNLOCK);
+        intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
     }
 
     @Override

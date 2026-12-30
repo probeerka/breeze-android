@@ -53,5 +53,26 @@
             android:summary="@string/pref_automatically_delete_messages_description"
             android:title="@string/pref_automatically_delete_messages" />
     </PreferenceCategory>
+    <PreferenceCategory
+        android:key="app_lock"
+        android:title="@string/pref_category_app_lock">
+        <ListPreference
+            android:defaultValue="off"
+            android:entries="@array/app_lock_mode_entries"
+            android:entryValues="@array/app_lock_mode_values"
+            android:icon="@drawable/ic_lock_24dp"
+            android:key="app_lock_mode"
+            android:title="@string/pref_app_lock_mode" />
+        <Preference
+            android:key="app_pin_change"
+            android:title="@string/pref_app_pin_change" />
+        <SwitchPreferenceCompat
+            android:key="app_pin_biometric"
+            android:title="@string/pref_app_pin_biometric" />
+        <ListPreference
+            android:defaultValue="0"
+            android:key="app_pin_timeout_sec"
+            android:title="@string/pref_app_lock_timeout" />
+    </PreferenceCategory>
 
 </PreferenceScreen>
