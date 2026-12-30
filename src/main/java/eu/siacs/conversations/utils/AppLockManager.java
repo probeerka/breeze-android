@@ -27,6 +27,9 @@ public final class AppLockManager {
     public static final String KEY_PIN_LENGTH = "app_pin_length";
     public static final String KEY_PIN_TIMEOUT_SEC = "app_pin_timeout_sec";
     public static final String KEY_PIN_BIOMETRIC = "app_pin_biometric";
+    public static final String KEY_DURESS_PIN_HASH = "app_duress_pin_hash";
+    public static final String KEY_DURESS_PIN_SALT = "app_duress_pin_salt";
+    public static final String KEY_DURESS_PIN_LENGTH = "app_duress_pin_length";
 
     public static final int MIN_PIN_LENGTH = 4;
     public static final int MAX_PIN_LENGTH = 12;
@@ -107,6 +110,10 @@ public final class AppLockManager {
         if (pin == null || pin.length() < MIN_PIN_LENGTH || pin.length() > MAX_PIN_LENGTH) {
             return false;
         }
+        if (verifyDuressPin(context, pin)) {
+            // The main PIN must differ from the emergency PIN.
+            return false;
+        }
         final byte[] saltBytes = new byte[16];
         new SecureRandom().nextBytes(saltBytes);
         final String salt = toHex(saltBytes);
@@ -135,6 +142,7 @@ public final class AppLockManager {
                 .remove(KEY_PIN_BIOMETRIC)
                 .putBoolean(KEY_PIN_ENABLED, false)
                 .apply();
+        clearDuressPin(context);
         sSessionUnlocked = false;
         sLastBackgroundTimestampMs = 0L;
     }
@@ -149,6 +157,69 @@ public final class AppLockManager {
         final byte[] expected = storedHash.getBytes(StandardCharsets.UTF_8);
         final byte[] actual = hash(salt, pin).getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(expected, actual);
+    }
+
+    /** Whether an emergency (duress) PIN is configured. */
+    public static boolean isDuressPinEnabled(final Context context) {
+        final String hash = prefs(context).getString(KEY_DURESS_PIN_HASH, null);
+        return !TextUtils.isEmpty(hash);
+    }
+
+    /**
+     * Stores a new emergency (duress) PIN. Entering it on the unlock screen silently wipes all
+     * local data. Rejects values outside {@link #MIN_PIN_LENGTH}..{@link #MAX_PIN_LENGTH} digits
+     * and values equal to the main PIN. Returns false when the PIN is invalid.
+     */
+    public static boolean setDuressPin(final Context context, final String pin) {
+        if (pin == null || pin.length() < MIN_PIN_LENGTH || pin.length() > MAX_PIN_LENGTH) {
+            return false;
+        }
+        for (int i = 0; i < pin.length(); i++) {
+            if (!Character.isDigit(pin.charAt(i))) {
+                return false;
+            }
+        }
+        if (verifyPin(context, pin)) {
+            // The emergency code must differ from the main one, otherwise it would unlock
+            // the app instead of wiping it.
+            return false;
+        }
+        final byte[] saltBytes = new byte[16];
+        new SecureRandom().nextBytes(saltBytes);
+        final String salt = toHex(saltBytes);
+        prefs(context)
+                .edit()
+                .putString(KEY_DURESS_PIN_SALT, salt)
+                .putString(KEY_DURESS_PIN_HASH, hash(salt, pin))
+                .putInt(KEY_DURESS_PIN_LENGTH, pin.length())
+                .apply();
+        return true;
+    }
+
+    public static boolean verifyDuressPin(final Context context, final String pin) {
+        final SharedPreferences preferences = prefs(context);
+        final String storedHash = preferences.getString(KEY_DURESS_PIN_HASH, null);
+        final String salt = preferences.getString(KEY_DURESS_PIN_SALT, null);
+        if (storedHash == null || salt == null || pin == null) {
+            return false;
+        }
+        final byte[] expected = storedHash.getBytes(StandardCharsets.UTF_8);
+        final byte[] actual = hash(salt, pin).getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(expected, actual);
+    }
+
+    /** Length of the stored emergency PIN, or 0 when unknown or not set. */
+    public static int getDuressPinLength(final Context context) {
+        return prefs(context).getInt(KEY_DURESS_PIN_LENGTH, 0);
+    }
+
+    public static void clearDuressPin(final Context context) {
+        prefs(context)
+                .edit()
+                .remove(KEY_DURESS_PIN_HASH)
+                .remove(KEY_DURESS_PIN_SALT)
+                .remove(KEY_DURESS_PIN_LENGTH)
+                .apply();
     }
 
     /** The configured lock method: one of {@link #MODE_OFF}, {@link #MODE_SYSTEM}, {@link #MODE_PIN}. */

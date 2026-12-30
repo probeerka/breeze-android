@@ -32,6 +32,7 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     private static final String REMOVE_TRUSTED_CERTIFICATES = "remove_trusted_certificates";
     private static final String SERVER_CONNECTION = "server_connection";
     private static final String APP_PIN_CHANGE = "app_pin_change";
+    private static final String APP_DURESS_PIN = "app_duress_pin";
 
     private static final int APP_LOCK_ACTION_NONE = 0;
     private static final int APP_LOCK_ACTION_CHANGE = 1;
@@ -40,6 +41,7 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     private ListPreference appLockModePref;
     private SwitchPreferenceCompat appPinBiometricPref;
     private Preference appPinChangePref;
+    private Preference appDuressPinPref;
     private ListPreference appPinTimeoutPref;
     private int pendingAppLockAction = APP_LOCK_ACTION_NONE;
 
@@ -89,6 +91,7 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
         appLockModePref = findPreference(AppLockManager.KEY_LOCK_MODE);
         appPinBiometricPref = findPreference(AppLockManager.KEY_PIN_BIOMETRIC);
         appPinChangePref = findPreference(APP_PIN_CHANGE);
+        appDuressPinPref = findPreference(APP_DURESS_PIN);
         appPinTimeoutPref = findPreference(AppLockManager.KEY_PIN_TIMEOUT_SEC);
         if (appLockModePref != null) {
             appLockModePref.setValue(AppLockManager.getLockMode(requireContext()));
@@ -172,6 +175,15 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
             launchPinLockActivity(PinLockActivity.MODE_DISABLE, true, APP_LOCK_ACTION_CHANGE);
             return true;
         }
+        if (APP_DURESS_PIN.equals(preference.getKey())) {
+            if (AppLockManager.isDuressPinEnabled(requireContext())) {
+                showDuressPinActionsDialog();
+            } else {
+                launchPinLockActivity(
+                        PinLockActivity.MODE_SETUP_DURESS, false, APP_LOCK_ACTION_NONE);
+            }
+            return true;
+        }
         return super.onPreferenceTreeClick(preference);
     }
 
@@ -197,6 +209,13 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
         appLockModePref.setSummary(modeSummary(mode));
         if (appPinChangePref != null) {
             appPinChangePref.setEnabled(pinMode && AppLockManager.isPinEnabled(requireContext()));
+        }
+        if (appDuressPinPref != null) {
+            appDuressPinPref.setVisible(pinMode);
+            appDuressPinPref.setSummary(
+                    AppLockManager.isDuressPinEnabled(requireContext())
+                            ? getString(R.string.duress_pin_summary_on)
+                            : getString(R.string.duress_pin_summary_off));
         }
         if (appPinBiometricPref != null) {
             appPinBiometricPref.setVisible(pinMode && biometricSupported);
@@ -239,6 +258,28 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
                     context.getString(R.string.app_lock_timeout_restart_only);
             default -> context.getString(R.string.app_lock_timeout_immediately);
         };
+    }
+
+    private void showDuressPinActionsDialog() {
+        new MaterialAlertDialogBuilder(requireActivity())
+                .setTitle(R.string.duress_pin_title)
+                .setItems(
+                        new CharSequence[] {
+                            getString(R.string.duress_pin_action_change),
+                            getString(R.string.duress_pin_action_remove)
+                        },
+                        (dialog, which) -> {
+                            if (which == 0) {
+                                launchPinLockActivity(
+                                        PinLockActivity.MODE_SETUP_DURESS,
+                                        false,
+                                        APP_LOCK_ACTION_NONE);
+                            } else {
+                                AppLockManager.clearDuressPin(requireContext());
+                                updateAppLockUi();
+                            }
+                        })
+                .show();
     }
 
     private void showRemoveCertificatesDialog() {

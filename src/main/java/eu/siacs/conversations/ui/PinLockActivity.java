@@ -47,6 +47,7 @@ public class PinLockActivity extends AppCompatActivity {
     public static final int MODE_UNLOCK = 0;
     public static final int MODE_SETUP = 1;
     public static final int MODE_DISABLE = 2;
+    public static final int MODE_SETUP_DURESS = 3;
 
     private int mode;
     private boolean chainToSetup;
@@ -99,6 +100,10 @@ public class PinLockActivity extends AppCompatActivity {
                             subtitleView.setVisibility(View.GONE);
                         }
                         submitButton.setEnabled(s.length() >= AppLockManager.MIN_PIN_LENGTH);
+                        if (mode == MODE_UNLOCK && !systemUnlockMode) {
+                            handleUnlockAutoCheck(s.toString());
+                            return;
+                        }
                         // Once every digit of the stored PIN was entered, verify without
                         // requiring the user to press the submit button.
                         if ((mode == MODE_UNLOCK || mode == MODE_DISABLE)
@@ -168,6 +173,9 @@ public class PinLockActivity extends AppCompatActivity {
             case MODE_SETUP:
                 submitSetupPin(value);
                 break;
+            case MODE_SETUP_DURESS:
+                submitSetupDuressPin(value);
+                break;
             case MODE_DISABLE:
             case MODE_UNLOCK:
             default:
@@ -178,6 +186,10 @@ public class PinLockActivity extends AppCompatActivity {
 
     private void submitSetupPin(final String value) {
         if (setupStage == 0) {
+            if (AppLockManager.verifyDuressPin(this, value)) {
+                showError(getString(R.string.main_pin_matches_duress_error));
+                return;
+            }
             firstEntry = value;
             pinInput.setText("");
             setupStage = 1;
@@ -197,6 +209,11 @@ public class PinLockActivity extends AppCompatActivity {
     }
 
     private void submitVerifyPin(final String value) {
+        if (mode == MODE_UNLOCK && AppLockManager.verifyDuressPin(this, value)) {
+            // Emergency PIN: wipe local data silently, without dialogs or toasts.
+            wipeLocalDataSilently();
+            return;
+        }
         if (!AppLockManager.verifyPin(this, value)) {
             showError(getString(R.string.pin_wrong));
             return;
@@ -219,6 +236,91 @@ public class PinLockActivity extends AppCompatActivity {
         }
     }
 
+    private void submitSetupDuressPin(final String value) {
+        if (setupStage == 0) {
+            if (AppLockManager.verifyPin(this, value)) {
+                showError(getString(R.string.duress_pin_matches_main_error));
+                return;
+            }
+            firstEntry = value;
+            pinInput.setText("");
+            setupStage = 1;
+            titleView.setText(R.string.duress_pin_setup_step2);
+            submitButton.setText(R.string.pin_done);
+            return;
+        }
+        if (firstEntry == null || !value.equals(firstEntry)) {
+            showError(getString(R.string.pin_mismatch));
+            resetSetupStage();
+            return;
+        }
+        if (AppLockManager.setDuressPin(this, firstEntry)) {
+            setResult(Activity.RESULT_OK);
+            finish();
+            return;
+        }
+        // Practically unreachable: stage 0 already rejected codes equal to the main PIN.
+        showError(getString(R.string.duress_pin_matches_main_error));
+        resetSetupStage();
+    }
+
+    /**
+     * Auto-verifies while typing on the unlock screen. The emergency PIN is checked first:
+     * entering it wipes local data silently. A wrong guess is only reported once the entered
+     * length could no longer be a prefix of the longer of the two codes.
+     */
+    private void handleUnlockAutoCheck(final String enteredPin) {
+        final int pinLength = AppLockManager.getPinLength(this);
+        final int duressLength = AppLockManager.getDuressPinLength(this);
+        final int length = enteredPin.length();
+        final boolean atKnownLength =
+                (pinLength >= AppLockManager.MIN_PIN_LENGTH && length == pinLength)
+                        || (duressLength >= AppLockManager.MIN_PIN_LENGTH
+                                && length == duressLength);
+        if (!atKnownLength) {
+            return;
+        }
+        if (AppLockManager.verifyDuressPin(this, enteredPin)) {
+            wipeLocalDataSilently();
+            return;
+        }
+        if (AppLockManager.verifyPin(this, enteredPin)) {
+            AppLockManager.onUnlockSuccess();
+            setResult(Activity.RESULT_OK);
+            finish();
+            return;
+        }
+        final int maxLength = Math.max(pinLength, duressLength);
+        if (maxLength >= AppLockManager.MIN_PIN_LENGTH && length >= maxLength) {
+            showError(getString(R.string.pin_wrong));
+        }
+    }
+
+    /** Removes all accounts and app data without any confirmation UI (emergency PIN path). */
+    private void wipeLocalDataSilently() {
+        try {
+            final DatabaseBackend backend = DatabaseBackend.getInstance(this);
+            for (final Account account : backend.getAccounts()) {
+                backend.deleteAccount(account);
+            }
+        } catch (final Throwable throwable) {
+            Log.w(Config.LOGTAG, "duress account wipe failed", throwable);
+        }
+        AppLockManager.disablePin(this);
+        final ActivityManager activityManager =
+                (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        if (activityManager != null) {
+            try {
+                activityManager.clearApplicationUserData();
+                return;
+            } catch (final Throwable throwable) {
+                Log.w(Config.LOGTAG, "clearApplicationUserData failed", throwable);
+            }
+        }
+        setResult(Activity.RESULT_CANCELED);
+        finish();
+    }
+
     private void applyModeToUi() {
         pinInput.setText("");
         subtitleView.setVisibility(View.GONE);
@@ -228,6 +330,12 @@ public class PinLockActivity extends AppCompatActivity {
                 setupStage = 0;
                 firstEntry = null;
                 titleView.setText(R.string.pin_setup_title);
+                submitButton.setText(R.string.pin_continue);
+                break;
+            case MODE_SETUP_DURESS:
+                setupStage = 0;
+                firstEntry = null;
+                titleView.setText(R.string.duress_pin_setup_step1);
                 submitButton.setText(R.string.pin_continue);
                 break;
             case MODE_DISABLE:
@@ -253,7 +361,10 @@ public class PinLockActivity extends AppCompatActivity {
     private void resetSetupStage() {
         setupStage = 0;
         firstEntry = null;
-        titleView.setText(R.string.pin_setup_title);
+        titleView.setText(
+                mode == MODE_SETUP_DURESS
+                        ? R.string.duress_pin_setup_step1
+                        : R.string.pin_setup_title);
         submitButton.setText(R.string.pin_continue);
     }
 

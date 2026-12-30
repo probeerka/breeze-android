@@ -705,6 +705,15 @@
     <string name="pin_reset_wipe_title">Сбросить ПИН-код и очистить данные?</string>
     <string name="pin_reset_wipe_message">Чтобы сбросить забытый ПИН-код без угрозы для конфиденциальности, все локальные аккаунты и кэш сообщений на этом устройстве будут удалены. После этого вы сможете войти в аккаунт заново.</string>
     <string name="pin_reset_wipe_confirm">Очистить и сбросить</string>
+    <string name="duress_pin_title">Аварийный ПИН-код</string>
+    <string name="duress_pin_summary_off">Не задан — при вводе молча удаляет чаты и аккаунты</string>
+    <string name="duress_pin_summary_on">Включён</string>
+    <string name="duress_pin_setup_step1">Придумайте аварийный ПИН-код</string>
+    <string name="duress_pin_setup_step2">Повторите аварийный ПИН-код</string>
+    <string name="duress_pin_matches_main_error">Аварийный ПИН не должен совпадать с основным</string>
+    <string name="main_pin_matches_duress_error">Основной ПИН не должен совпадать с аварийным</string>
+    <string name="duress_pin_action_change">Изменить аварийный ПИН-код</string>
+    <string name="duress_pin_action_remove">Удалить аварийный ПИН-код</string>
     <string name="encrypting_message">Зашифровать сообщение</string>
     <string name="not_fetching_history_retention_period">Сообщения не загружаются в соответствии с локальным сроком хранения.</string>
     <string name="transcoding_video">Сжатие видео</string>
