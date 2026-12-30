@@ -17,6 +17,9 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.databinding.DataBindingUtil;
 import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
@@ -146,6 +149,17 @@ public class WelcomeActivity extends XmppActivity implements XmppConnectionServi
         getPreferences().edit().putStringSet("pstn_gateways", new HashSet<>()).apply();
         binding = DataBindingUtil.setContentView(this, R.layout.activity_welcome);
         Activities.setStatusAndNavigationBarColors(this, binding.getRoot());
+        // keep the onboarding content clear of the status bar / display cutout
+        ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, windowInsets) -> {
+            final Insets systemInsets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(
+                    view.getPaddingLeft(),
+                    Math.max(view.getPaddingTop(), systemInsets.top),
+                    view.getPaddingRight(),
+                    view.getPaddingBottom());
+            return windowInsets;
+        });
         binding.slideshowPager.setAdapter(new WelcomePagerAdapter(binding.slideshowPager));
         binding.dotsIndicator.setViewPager(binding.slideshowPager);
         binding.slideshowPager.addOnPageChangeListener(new ViewPager.OnPageChangeListener() {
