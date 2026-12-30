@@ -159,10 +159,10 @@ public class Conversations extends Application {
                 .putString(AppSettings.THEME, "custom")
                 .putBoolean("custom_theme_automatic", false)
                 .putBoolean("custom_theme_dark", true)
-                .putInt("custom_dark_theme_primary", context.getColor(R.color.black_perpy))
-                .putInt("custom_dark_theme_primary_dark", context.getColor(R.color.black_perpy))
+                .putInt("custom_dark_theme_primary", context.getColor(R.color.breeze_navy))
+                .putInt("custom_dark_theme_primary_dark", context.getColor(R.color.breeze_navy))
                 .putInt("custom_dark_theme_accent", context.getColor(R.color.yeller))
-                .putInt("custom_dark_theme_background_primary", context.getColor(R.color.blacker_perpy))
+                .putInt("custom_dark_theme_background_primary", context.getColor(R.color.breeze_navy_dark))
                 .commit();
         }
 
