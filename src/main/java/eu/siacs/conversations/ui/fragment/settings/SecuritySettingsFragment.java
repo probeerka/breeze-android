@@ -34,11 +34,10 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     private static final String APP_PIN_CHANGE = "app_pin_change";
 
     private static final int APP_LOCK_ACTION_NONE = 0;
-    private static final int APP_LOCK_ACTION_ENABLE = 1;
-    private static final int APP_LOCK_ACTION_DISABLE = 2;
-    private static final int APP_LOCK_ACTION_CHANGE = 3;
+    private static final int APP_LOCK_ACTION_CHANGE = 1;
+    private static final int APP_LOCK_ACTION_SET_MODE_PIN = 2;
 
-    private SwitchPreferenceCompat appPinEnabledPref;
+    private ListPreference appLockModePref;
     private SwitchPreferenceCompat appPinBiometricPref;
     private Preference appPinChangePref;
     private ListPreference appPinTimeoutPref;
@@ -49,18 +48,20 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
                     new ActivityResultContracts.StartActivityForResult(),
                     result -> {
                         final boolean succeeded = result.getResultCode() == Activity.RESULT_OK;
-                        if (appPinEnabledPref != null) {
-                            // Sync from the real state: setPin/disablePin already persisted it.
-                            appPinEnabledPref.setChecked(
-                                    AppLockManager.isPinEnabled(requireContext()));
-                        }
-                        if (succeeded
-                                && pendingAppLockAction == APP_LOCK_ACTION_ENABLE
-                                && AppLockManager.isBiometricSupported(requireContext())) {
-                            // Offer biometric unlock by default right after setting up the PIN.
-                            AppLockManager.setBiometricEnabled(requireContext(), true);
-                            if (appPinBiometricPref != null) {
-                                appPinBiometricPref.setChecked(true);
+                        if (pendingAppLockAction == APP_LOCK_ACTION_SET_MODE_PIN) {
+                            if (succeeded) {
+                                applyLockMode(AppLockManager.MODE_PIN);
+                                if (AppLockManager.isBiometricSupported(requireContext())) {
+                                    // Offer biometric unlock by default after setting up the PIN.
+                                    AppLockManager.setBiometricEnabled(requireContext(), true);
+                                    if (appPinBiometricPref != null) {
+                                        appPinBiometricPref.setChecked(true);
+                                    }
+                                }
+                            } else if (appLockModePref != null) {
+                                // Revert the displayed value to the actually stored mode.
+                                appLockModePref.setValue(
+                                        AppLockManager.getLockMode(requireContext()));
                             }
                         }
                         pendingAppLockAction = APP_LOCK_ACTION_NONE;
@@ -85,22 +86,34 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
         if (QuickConversationsService.isQuicksy()) {
             serverConnection.setVisible(false);
         }
-        appPinEnabledPref = findPreference(AppLockManager.KEY_PIN_ENABLED);
+        appLockModePref = findPreference(AppLockManager.KEY_LOCK_MODE);
         appPinBiometricPref = findPreference(AppLockManager.KEY_PIN_BIOMETRIC);
         appPinChangePref = findPreference(APP_PIN_CHANGE);
         appPinTimeoutPref = findPreference(AppLockManager.KEY_PIN_TIMEOUT_SEC);
-        if (appPinEnabledPref != null) {
-            appPinEnabledPref.setChecked(AppLockManager.isPinEnabled(requireContext()));
-            appPinEnabledPref.setOnPreferenceChangeListener(
+        if (appLockModePref != null) {
+            appLockModePref.setValue(AppLockManager.getLockMode(requireContext()));
+            appLockModePref.setOnPreferenceChangeListener(
                     (preference, newValue) -> {
-                        // The switch never persists directly: the PIN state changes only as a
-                        // result of PinLockActivity completing setup or disabling the lock.
-                        if (Boolean.TRUE.equals(newValue)) {
+                        // The list never persists directly: every mode change goes through
+                        // validation (PIN setup or device-credential support) first.
+                        final String selectedMode = (String) newValue;
+                        if (AppLockManager.MODE_PIN.equals(selectedMode)) {
                             launchPinLockActivity(
-                                    PinLockActivity.MODE_SETUP, false, APP_LOCK_ACTION_ENABLE);
+                                    PinLockActivity.MODE_SETUP,
+                                    false,
+                                    APP_LOCK_ACTION_SET_MODE_PIN);
+                        } else if (AppLockManager.MODE_SYSTEM.equals(selectedMode)) {
+                            if (AppLockManager.isSystemLockSupported(requireContext())) {
+                                applyLockMode(AppLockManager.MODE_SYSTEM);
+                            } else {
+                                Toast.makeText(
+                                                requireContext(),
+                                                R.string.pref_app_lock_system_unavailable,
+                                                Toast.LENGTH_LONG)
+                                        .show();
+                            }
                         } else {
-                            launchPinLockActivity(
-                                    PinLockActivity.MODE_DISABLE, false, APP_LOCK_ACTION_DISABLE);
+                            applyLockMode(AppLockManager.MODE_OFF);
                         }
                         return false;
                     });
@@ -137,8 +150,8 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (appPinEnabledPref != null) {
-            appPinEnabledPref.setChecked(AppLockManager.isPinEnabled(requireContext()));
+        if (appLockModePref != null) {
+            appLockModePref.setValue(AppLockManager.getLockMode(requireContext()));
         }
         updateAppLockUi();
     }
@@ -174,20 +187,46 @@ public class SecuritySettingsFragment extends XmppPreferenceFragment {
     }
 
     private void updateAppLockUi() {
-        if (appPinEnabledPref == null) {
+        if (appLockModePref == null) {
             return;
         }
-        final boolean enabled = AppLockManager.isPinEnabled(requireContext());
+        final String mode = AppLockManager.getLockMode(requireContext());
+        final boolean pinMode = AppLockManager.MODE_PIN.equals(mode);
+        final boolean lockActive = AppLockManager.isLockEnabled(requireContext());
         final boolean biometricSupported = AppLockManager.isBiometricSupported(requireContext());
+        appLockModePref.setSummary(modeSummary(mode));
         if (appPinChangePref != null) {
-            appPinChangePref.setEnabled(enabled);
+            appPinChangePref.setEnabled(pinMode && AppLockManager.isPinEnabled(requireContext()));
         }
         if (appPinBiometricPref != null) {
-            appPinBiometricPref.setVisible(enabled && biometricSupported);
+            appPinBiometricPref.setVisible(pinMode && biometricSupported);
             if (!biometricSupported) {
                 appPinBiometricPref.setChecked(false);
             }
         }
+        if (appPinTimeoutPref != null) {
+            appPinTimeoutPref.setVisible(lockActive);
+        }
+    }
+
+    private void applyLockMode(final String mode) {
+        AppLockManager.setLockMode(requireContext(), mode);
+        if (appLockModePref != null) {
+            appLockModePref.setValue(mode);
+        }
+        updateAppLockUi();
+    }
+
+    private String modeSummary(final String mode) {
+        final int resId;
+        if (AppLockManager.MODE_SYSTEM.equals(mode)) {
+            resId = R.string.pref_lock_mode_system;
+        } else if (AppLockManager.MODE_PIN.equals(mode)) {
+            resId = R.string.pref_lock_mode_pin;
+        } else {
+            resId = R.string.pref_lock_mode_off;
+        }
+        return getString(resId);
     }
 
     private static String appLockTimeoutName(final Context context, final int value) {

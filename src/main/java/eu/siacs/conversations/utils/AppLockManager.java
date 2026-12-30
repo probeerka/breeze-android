@@ -2,6 +2,7 @@ package eu.siacs.conversations.utils;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.text.TextUtils;
 import androidx.biometric.BiometricManager;
@@ -19,6 +20,7 @@ import java.security.SecureRandom;
  */
 public final class AppLockManager {
 
+    public static final String KEY_LOCK_MODE = "app_lock_mode";
     public static final String KEY_PIN_ENABLED = "app_pin_enabled";
     public static final String KEY_PIN_HASH = "app_pin_hash";
     public static final String KEY_PIN_SALT = "app_pin_salt";
@@ -28,6 +30,13 @@ public final class AppLockManager {
 
     public static final int MIN_PIN_LENGTH = 4;
     public static final int MAX_PIN_LENGTH = 12;
+
+    /** Lock method values stored under {@link #KEY_LOCK_MODE}. */
+    public static final String MODE_OFF = "off";
+    /** System device lock: biometrics or device credentials via BiometricPrompt. */
+    public static final String MODE_SYSTEM = "system";
+    /** Separate application PIN code (optionally with biometric unlock). */
+    public static final String MODE_PIN = "pin";
 
     /** Lock immediately when the app leaves the foreground. */
     public static final int TIMEOUT_IMMEDIATELY = 0;
@@ -40,7 +49,7 @@ public final class AppLockManager {
 
     private static final int DEFAULT_TIMEOUT_SEC = TIMEOUT_IMMEDIATELY;
 
-    private static boolean sUnlocked = false;
+    private static boolean sSessionUnlocked = false;
     private static long sLastBackgroundTimestampMs = 0L;
 
     private AppLockManager() {}
@@ -107,7 +116,7 @@ public final class AppLockManager {
                 .putInt(KEY_PIN_LENGTH, pin.length())
                 .putBoolean(KEY_PIN_ENABLED, true)
                 .apply();
-        sUnlocked = true;
+        sSessionUnlocked = true;
         return true;
     }
 
@@ -125,7 +134,7 @@ public final class AppLockManager {
                 .remove(KEY_PIN_BIOMETRIC)
                 .putBoolean(KEY_PIN_ENABLED, false)
                 .apply();
-        sUnlocked = false;
+        sSessionUnlocked = false;
         sLastBackgroundTimestampMs = 0L;
     }
 
@@ -141,30 +150,79 @@ public final class AppLockManager {
         return MessageDigest.isEqual(expected, actual);
     }
 
-    /** Marks the current session as locked; the PIN will be required on the next foreground. */
-    public static void lockNow() {
-        sUnlocked = false;
-        sLastBackgroundTimestampMs = System.currentTimeMillis();
+    /** The configured lock method: one of {@link #MODE_OFF}, {@link #MODE_SYSTEM}, {@link #MODE_PIN}. */
+    public static String getLockMode(final Context context) {
+        final String mode = prefs(context).getString(KEY_LOCK_MODE, null);
+        if (mode != null) {
+            return mode;
+        }
+        // Migrate installations that only carry the legacy PIN flag.
+        return isPinEnabled(context) ? MODE_PIN : MODE_OFF;
     }
 
-    /** Marks the current session as unlocked (called after a successful PIN/biometric check). */
+    public static void setLockMode(final Context context, final String mode) {
+        prefs(context).edit().putString(KEY_LOCK_MODE, mode).apply();
+    }
+
+    /** Whether any app-entry protection is currently configured. */
+    public static boolean isLockEnabled(final Context context) {
+        final String mode = getLockMode(context);
+        if (MODE_SYSTEM.equals(mode)) {
+            return true;
+        }
+        return MODE_PIN.equals(mode) && isPinEnabled(context);
+    }
+
+    /** Whether the device offers system authentication (biometrics or device credentials). */
+    public static boolean isSystemLockSupported(final Context context) {
+        try {
+            final BiometricManager manager = BiometricManager.from(context);
+            return manager.canAuthenticate(
+                            BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                    | BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (final Throwable throwable) {
+            return false;
+        }
+    }
+
+    /** Marks the current session as locked; the lock will be required on the next foreground. */
+    public static void lockNow() {
+        sSessionUnlocked = false;
+        sLastBackgroundTimestampMs = SystemClock.elapsedRealtime();
+    }
+
+    /** Marks the current session as unlocked (called after a successful credential check). */
     public static void unlock() {
-        sUnlocked = true;
+        sSessionUnlocked = true;
         sLastBackgroundTimestampMs = 0L;
     }
 
     public static boolean isUnlocked() {
-        return sUnlocked;
+        return sSessionUnlocked;
     }
 
     /** Hook invoked when the number of started activities rises from zero to one. */
-    public static void onAppForegrounded() {
-        // Session validity is evaluated lazily in shouldRequirePin(); nothing to record here.
+    public static void onAppForegrounded(final Context context) {
+        if (sLastBackgroundTimestampMs > 0L && sSessionUnlocked) {
+            final int timeoutSec = getTimeoutSec(context);
+            final boolean timedOut =
+                    timeoutSec != TIMEOUT_RESTART_ONLY
+                            && (timeoutSec == TIMEOUT_IMMEDIATELY
+                                    || SystemClock.elapsedRealtime()
+                                                    - sLastBackgroundTimestampMs
+                                            >= timeoutSec * 1000L);
+            if (!timedOut) {
+                // Quick return inside the grace period: the session simply continues.
+                sLastBackgroundTimestampMs = 0L;
+            }
+        }
     }
 
     /** Hook invoked when the last started activity stops (the app left the foreground). */
     public static void onAppBackgrounded() {
-        sLastBackgroundTimestampMs = System.currentTimeMillis();
+        sLastBackgroundTimestampMs = SystemClock.elapsedRealtime();
     }
 
     /**
@@ -173,22 +231,26 @@ public final class AppLockManager {
      * background timeout has elapsed.
      */
     public static boolean shouldRequirePin(final Context context) {
-        if (!isPinEnabled(context)) {
+        if (!isLockEnabled(context)) {
             return false;
         }
-        if (sUnlocked) {
-            return false;
-        }
-        if (sLastBackgroundTimestampMs == 0L) {
-            // Fresh process start (or never backgrounded yet): always require the PIN.
+        if (!sSessionUnlocked) {
+            // Fresh process start, or the session was invalidated by the background timeout.
             return true;
         }
-        final int timeoutSec = getTimeoutSec(context);
-        if (timeoutSec == TIMEOUT_RESTART_ONLY) {
-            return false;
+        if (sLastBackgroundTimestampMs > 0L) {
+            final int timeoutSec = getTimeoutSec(context);
+            if (timeoutSec == TIMEOUT_RESTART_ONLY) {
+                return false;
+            }
+            final long elapsedMs =
+                    SystemClock.elapsedRealtime() - sLastBackgroundTimestampMs;
+            if (timeoutSec == TIMEOUT_IMMEDIATELY || elapsedMs >= timeoutSec * 1000L) {
+                sSessionUnlocked = false;
+                return true;
+            }
         }
-        final long elapsedMs = System.currentTimeMillis() - sLastBackgroundTimestampMs;
-        return elapsedMs >= timeoutSec * 1000L;
+        return false;
     }
 
     /** Whether the device can currently authenticate via biometrics. */

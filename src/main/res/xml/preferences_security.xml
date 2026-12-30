@@ -56,11 +56,13 @@
     <PreferenceCategory
         android:key="app_lock"
         android:title="@string/pref_category_app_lock">
-        <SwitchPreferenceCompat
-            android:defaultValue="false"
+        <ListPreference
+            android:defaultValue="off"
+            android:entries="@array/app_lock_mode_entries"
+            android:entryValues="@array/app_lock_mode_values"
             android:icon="@drawable/ic_lock_24dp"
-            android:key="app_pin_enabled"
-            android:title="@string/pref_app_lock_enable" />
+            android:key="app_lock_mode"
+            android:title="@string/pref_app_lock_mode" />
         <Preference
             android:key="app_pin_change"
             android:title="@string/pref_app_pin_change" />

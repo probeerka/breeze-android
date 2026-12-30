@@ -284,6 +284,7 @@ public abstract class XmppActivity extends ActionBarActivity {
         this.mUsingEnterKey = appSettings.isDisplayEnterKey();
         this.mUseTor = appSettings.isUseTor();
         this.mShowLastUserInteraction = appSettings.isBroadcastLastActivity();
+        maybeShowAppLock();
     }
 
     public void connectToBackend() {
@@ -1219,7 +1220,7 @@ public abstract class XmppActivity extends ActionBarActivity {
         if (this instanceof RtpSessionActivity) {
             return;
         }
-        if (!AppLockManager.isPinEnabled(this) || !AppLockManager.shouldRequirePin(this)) {
+        if (!AppLockManager.isLockEnabled(this) || !AppLockManager.shouldRequirePin(this)) {
             return;
         }
         final Intent intent = new Intent(this, PinLockActivity.class);

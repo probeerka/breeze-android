@@ -692,6 +692,14 @@
     <string name="pin_use_fingerprint">Использовать отпечаток</string>
     <string name="pin_continue">Продолжить</string>
     <string name="pin_done">Готово</string>
+    <string name="pref_app_lock_mode">Способ блокировки</string>
+    <string name="pref_lock_mode_off">Выключено</string>
+    <string name="pref_lock_mode_system">Системная защита (отпечаток / ПИН телефона)</string>
+    <string name="pref_lock_mode_pin">Отдельный ПИН-код приложения</string>
+    <string name="pref_app_lock_system_unavailable">Системная блокировка (отпечаток, лицо или ПИН устройства) недоступна на этом устройстве</string>
+    <string name="pin_system_unlock_title">Разблокируйте приложение</string>
+    <string name="pin_system_unlock_subtitle">Используйте отпечаток пальца, лицо или данные устройства</string>
+    <string name="pin_unlock_device">Разблокировать</string>
     <string name="encrypting_message">Зашифровать сообщение</string>
     <string name="not_fetching_history_retention_period">Сообщения не загружаются в соответствии с локальным сроком хранения.</string>
     <string name="transcoding_video">Сжатие видео</string>

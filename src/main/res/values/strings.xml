@@ -700,6 +700,14 @@
     <string name="pin_use_fingerprint">Use fingerprint</string>
     <string name="pin_continue">Continue</string>
     <string name="pin_done">Done</string>
+    <string name="pref_app_lock_mode">Lock method</string>
+    <string name="pref_lock_mode_off">Off</string>
+    <string name="pref_lock_mode_system">System protection (fingerprint / phone PIN)</string>
+    <string name="pref_lock_mode_pin">Separate app PIN code</string>
+    <string name="pref_app_lock_system_unavailable">Device lock (fingerprint, face or device PIN) is not available on this device</string>
+    <string name="pin_system_unlock_title">Unlock the app</string>
+    <string name="pin_system_unlock_subtitle">Use your fingerprint, face or device credentials</string>
+    <string name="pin_unlock_device">Unlock</string>
     <string name="encrypting_message">Encrypting message</string>
     <string name="not_fetching_history_retention_period">Not fetching messages due to local retention period.</string>
     <string name="transcoding_video">Compressing video</string>

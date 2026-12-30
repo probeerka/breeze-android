@@ -21,6 +21,7 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.AttrRes;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
 import eu.siacs.conversations.R;
@@ -43,6 +44,7 @@ public class PinLockActivity extends AppCompatActivity {
 
     private int mode;
     private boolean chainToSetup;
+    private boolean systemUnlockMode;
     private int setupStage;
     private String firstEntry;
     private int expectedPinLength;
@@ -114,15 +116,20 @@ public class PinLockActivity extends AppCompatActivity {
 
         mode = getIntent().getIntExtra(EXTRA_MODE, MODE_UNLOCK);
         chainToSetup = getIntent().getBooleanExtra(EXTRA_CHAIN_TO_SETUP, false);
+        systemUnlockMode =
+                mode == MODE_UNLOCK
+                        && AppLockManager.MODE_SYSTEM.equals(AppLockManager.getLockMode(this));
 
-        if (mode == MODE_UNLOCK && !AppLockManager.isPinEnabled(this)) {
+        if (mode == MODE_UNLOCK && !AppLockManager.isLockEnabled(this)) {
             // The lock was disabled while we were not around; nothing to unlock.
             finish();
             return;
         }
         applyModeToUi();
-        configureBiometricButton();
-        showSystemKeyboard();
+        configureUnlockUi();
+        if (!systemUnlockMode) {
+            showSystemKeyboard();
+        }
     }
 
     @Override
@@ -214,8 +221,14 @@ public class PinLockActivity extends AppCompatActivity {
                 break;
             case MODE_UNLOCK:
             default:
-                titleView.setText(R.string.pin_unlock_title);
-                submitButton.setText(R.string.pin_done);
+                if (systemUnlockMode) {
+                    titleView.setText(R.string.pin_system_unlock_title);
+                    pinInput.setVisibility(View.GONE);
+                    submitButton.setVisibility(View.GONE);
+                } else {
+                    titleView.setText(R.string.pin_unlock_title);
+                    submitButton.setText(R.string.pin_done);
+                }
                 break;
         }
         submitButton.setEnabled(false);
@@ -228,10 +241,22 @@ public class PinLockActivity extends AppCompatActivity {
         submitButton.setText(R.string.pin_continue);
     }
 
-    private void configureBiometricButton() {
+    private void configureUnlockUi() {
+        if (mode != MODE_UNLOCK) {
+            biometricButton.setVisibility(View.GONE);
+            return;
+        }
+        if (systemUnlockMode) {
+            biometricButton.setVisibility(View.VISIBLE);
+            biometricButton.setText(R.string.pin_unlock_device);
+            if (!biometricPromptShown) {
+                biometricPromptShown = true;
+                showBiometricPrompt();
+            }
+            return;
+        }
         final boolean eligible =
-                mode == MODE_UNLOCK
-                        && AppLockManager.isPinEnabled(this)
+                AppLockManager.isPinEnabled(this)
                         && AppLockManager.isBiometricEnabled(this)
                         && AppLockManager.isBiometricSupported(this);
         if (!eligible) {
@@ -239,6 +264,7 @@ public class PinLockActivity extends AppCompatActivity {
             return;
         }
         biometricButton.setVisibility(View.VISIBLE);
+        biometricButton.setText(R.string.pin_use_fingerprint);
         if (!biometricPromptShown) {
             biometricPromptShown = true;
             showBiometricPrompt();
@@ -263,13 +289,21 @@ public class PinLockActivity extends AppCompatActivity {
                                 @Override
                                 public void onAuthenticationError(
                                         final int errorCode, final CharSequence errString) {
+                                    if (systemUnlockMode && isCancellation(errorCode)) {
+                                        // Cancelling the system dialog parks the task instead of
+                                        // exposing the app behind it.
+                                        moveTaskToBack(true);
+                                        return;
+                                    }
                                     showError(
                                             errString != null
                                                     ? errString
                                                     : getString(R.string.pin_wrong));
-                                    // Fall back to manual PIN entry.
-                                    pinInput.requestFocus();
-                                    showSystemKeyboard();
+                                    if (!systemUnlockMode) {
+                                        // Fall back to manual PIN entry.
+                                        pinInput.requestFocus();
+                                        showSystemKeyboard();
+                                    }
                                 }
 
                                 @Override
@@ -278,13 +312,26 @@ public class PinLockActivity extends AppCompatActivity {
                                     // the PIN input.
                                 }
                             });
-            final BiometricPrompt.PromptInfo promptInfo =
+            final BiometricPrompt.PromptInfo.Builder promptInfoBuilder =
                     new BiometricPrompt.PromptInfo.Builder()
-                            .setTitle(getString(R.string.pin_biometric_prompt_title))
-                            .setSubtitle(getString(R.string.pin_biometric_prompt_subtitle))
-                            .setNegativeButtonText(getString(R.string.cancel))
-                            .build();
-            prompt.authenticate(promptInfo);
+                            .setTitle(
+                                    systemUnlockMode
+                                            ? getString(R.string.pin_system_unlock_title)
+                                            : getString(R.string.pin_biometric_prompt_title))
+                            .setSubtitle(
+                                    systemUnlockMode
+                                            ? getString(R.string.pin_system_unlock_subtitle)
+                                            : getString(R.string.pin_biometric_prompt_subtitle));
+            if (systemUnlockMode) {
+                promptInfoBuilder.setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                | BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+            } else {
+                // Negative buttons are incompatible with DEVICE_CREDENTIAL authenticators.
+                promptInfoBuilder.setNegativeButtonText(getString(R.string.cancel));
+            }
+            prompt.authenticate(promptInfoBuilder.build());
         } catch (final Throwable throwable) {
             // Some devices throw when no compatible hardware exists; fall back to PIN only.
             biometricButton.setVisibility(View.GONE);
@@ -319,6 +366,12 @@ public class PinLockActivity extends AppCompatActivity {
                         resolveThemeColor(com.google.android.material.R.attr.colorPrimary)));
         background.setColor(Color.TRANSPARENT);
         pinInput.setBackground(background);
+    }
+
+    private static boolean isCancellation(final int errorCode) {
+        return errorCode == BiometricPrompt.ERROR_CANCELED
+                || errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                || errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON;
     }
 
     @SuppressWarnings("deprecation")

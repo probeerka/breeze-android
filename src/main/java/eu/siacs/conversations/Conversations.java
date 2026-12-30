@@ -98,7 +98,7 @@ public class Conversations extends Application {
                     public void onActivityStarted(@NonNull final Activity activity) {
                         startedActivitiesCount++;
                         if (startedActivitiesCount == 1) {
-                            AppLockManager.onAppForegrounded();
+                            AppLockManager.onAppForegrounded(Conversations.this);
                         }
                     }
 
