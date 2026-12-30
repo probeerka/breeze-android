@@ -170,6 +170,9 @@ android {
         if (project.hasProperty('versionNameSuffix')) {
             versionNameSuffix project.property('versionNameSuffix')
         }
+        if (project.hasProperty('versionName') && !project.property('versionName').toString().isEmpty()) {
+            versionName project.property('versionName')
+        }
         // CI passes the branch name and build number so the about screen can
         // identify the build; local builds fall back to placeholders
         def gitBranch = project.hasProperty('GIT_BRANCH') ? project.property('GIT_BRANCH') : 'unknown'
