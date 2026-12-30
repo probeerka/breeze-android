@@ -229,10 +229,9 @@ android {
         cheogram {
             dimension "mode"
 
-            applicationId = "com.cheogram.android"
-            applicationIdSuffix ".custom"
+            applicationId = "org.breezexmpp.android"
 
-            def appName = "Cheogram Custom"
+            def appName = "Breeze"
             resValue "string", "app_name", appName
             buildConfigField "String", "APP_NAME", "\"$appName\"";
             buildConfigField "String", "PRIVACY_POLICY", "\"https://cheogram.com/android-privacy.html\""

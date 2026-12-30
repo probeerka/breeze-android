@@ -29,6 +29,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:layout_marginTop="24dp"
             android:padding="15dp"
             android:src="@drawable/main_logo" />
 
@@ -40,14 +41,14 @@
             android:fontFamily="@font/archivoblack"
             android:textColor="?colorOnSecondaryContainer"
             android:textSize="18sp"
-            android:text="Welcome to Cheogram Android" />
+            android:text="Welcome to Breeze" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginBottom="15dp"
             android:fontFamily="@font/poppins"
-            android:text="Cheogram Android is an app that connects you to a global network called Jabber.  This network includes services, called gateways, for chatting with other networks such as SMS, IRC, Matrix, and more." />
+            android:text="Breeze is an app that connects you to a global network called Jabber.  This network includes services, called gateways, for chatting with other networks such as SMS, IRC, Matrix, and more." />
 
         <com.wefika.flowlayout.FlowLayout
             android:layout_width="wrap_content"
