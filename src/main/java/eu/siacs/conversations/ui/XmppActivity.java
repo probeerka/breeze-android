@@ -1212,9 +1212,9 @@ public abstract class XmppActivity extends ActionBarActivity {
     protected void onResume() {
         super.onResume();
         SettingsUtils.applyScreenshotSetting(this);
-        maybeShowAppLock();
     }
 
+    /** Called from {@link #onStart()} only, so the lock check runs exactly once per foreground. */
     private void maybeShowAppLock() {
         // Never interrupt an ongoing call; the PIN is requested once the call screen closes.
         if (this instanceof RtpSessionActivity) {

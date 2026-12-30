@@ -708,6 +708,10 @@
     <string name="pin_system_unlock_title">Unlock the app</string>
     <string name="pin_system_unlock_subtitle">Use your fingerprint, face or device credentials</string>
     <string name="pin_unlock_device">Unlock</string>
+    <string name="pin_forgot_button">Forgot PIN?</string>
+    <string name="pin_reset_wipe_title">Reset PIN &amp; clear local data?</string>
+    <string name="pin_reset_wipe_message">To reset a forgotten PIN without compromising your privacy, all local accounts and message history on this device will be cleared. You will be able to sign in again.</string>
+    <string name="pin_reset_wipe_confirm">Clear &amp; Reset</string>
     <string name="encrypting_message">Encrypting message</string>
     <string name="not_fetching_history_retention_period">Not fetching messages due to local retention period.</string>
     <string name="transcoding_video">Compressing video</string>

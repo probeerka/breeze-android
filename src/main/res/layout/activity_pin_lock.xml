@@ -67,4 +67,14 @@
         android:text="@string/pin_use_fingerprint"
         android:textColor="?attr/colorPrimary"
         android:visibility="gone" />
+
+    <Button
+        android:id="@+id/forgot_pin_button"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:text="@string/pin_forgot_button"
+        android:textColor="?android:attr/textColorSecondary"
+        android:visibility="gone" />
 </LinearLayout>

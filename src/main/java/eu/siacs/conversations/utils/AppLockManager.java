@@ -51,6 +51,7 @@ public final class AppLockManager {
 
     private static boolean sSessionUnlocked = false;
     private static long sLastBackgroundTimestampMs = 0L;
+    private static boolean sLockScreenActive = false;
 
     private AppLockManager() {}
 
@@ -194,9 +195,14 @@ public final class AppLockManager {
     }
 
     /** Marks the current session as unlocked (called after a successful credential check). */
-    public static void unlock() {
+    public static void onUnlockSuccess() {
         sSessionUnlocked = true;
         sLastBackgroundTimestampMs = 0L;
+    }
+
+    /** Marks whether the lock screen is currently showing, to prevent stacking duplicates. */
+    public static void setLockScreenActive(final boolean active) {
+        sLockScreenActive = active;
     }
 
     public static boolean isUnlocked() {
@@ -231,6 +237,10 @@ public final class AppLockManager {
      * background timeout has elapsed.
      */
     public static boolean shouldRequirePin(final Context context) {
+        if (sLockScreenActive) {
+            // The lock screen is already showing; never stack a second instance.
+            return false;
+        }
         if (!isLockEnabled(context)) {
             return false;
         }

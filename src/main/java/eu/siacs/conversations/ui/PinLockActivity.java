@@ -1,6 +1,7 @@
 package eu.siacs.conversations.ui;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -11,6 +12,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.WindowManager;
@@ -24,7 +26,11 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
+import eu.siacs.conversations.entities.Account;
+import eu.siacs.conversations.persistance.DatabaseBackend;
 import eu.siacs.conversations.utils.AppLockManager;
 
 /**
@@ -54,6 +60,7 @@ public class PinLockActivity extends AppCompatActivity {
     private EditText pinInput;
     private Button submitButton;
     private Button biometricButton;
+    private Button forgotButton;
     private boolean biometricPromptShown;
 
     @Override
@@ -61,12 +68,14 @@ public class PinLockActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         setContentView(R.layout.activity_pin_lock);
+        AppLockManager.setLockScreenActive(true);
 
         titleView = findViewById(R.id.pin_title);
         subtitleView = findViewById(R.id.pin_subtitle);
         pinInput = findViewById(R.id.pin_input);
         submitButton = findViewById(R.id.pin_submit_button);
         biometricButton = findViewById(R.id.biometric_button);
+        forgotButton = findViewById(R.id.forgot_pin_button);
 
         stylePinInput();
 
@@ -113,6 +122,7 @@ public class PinLockActivity extends AppCompatActivity {
 
         submitButton.setOnClickListener(v -> submitCurrentInput());
         biometricButton.setOnClickListener(v -> showBiometricPrompt());
+        forgotButton.setOnClickListener(v -> showResetWipeDialog());
 
         mode = getIntent().getIntExtra(EXTRA_MODE, MODE_UNLOCK);
         chainToSetup = getIntent().getBooleanExtra(EXTRA_CHAIN_TO_SETUP, false);
@@ -130,6 +140,12 @@ public class PinLockActivity extends AppCompatActivity {
         if (!systemUnlockMode) {
             showSystemKeyboard();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        AppLockManager.setLockScreenActive(false);
+        super.onDestroy();
     }
 
     @Override
@@ -186,7 +202,7 @@ public class PinLockActivity extends AppCompatActivity {
             return;
         }
         if (mode == MODE_UNLOCK) {
-            AppLockManager.unlock();
+            AppLockManager.onUnlockSuccess();
             setResult(Activity.RESULT_OK);
             finish();
             return;
@@ -244,9 +260,11 @@ public class PinLockActivity extends AppCompatActivity {
     private void configureUnlockUi() {
         if (mode != MODE_UNLOCK) {
             biometricButton.setVisibility(View.GONE);
+            forgotButton.setVisibility(View.GONE);
             return;
         }
         if (systemUnlockMode) {
+            forgotButton.setVisibility(View.GONE);
             biometricButton.setVisibility(View.VISIBLE);
             biometricButton.setText(R.string.pin_unlock_device);
             if (!biometricPromptShown) {
@@ -255,6 +273,7 @@ public class PinLockActivity extends AppCompatActivity {
             }
             return;
         }
+        forgotButton.setVisibility(View.VISIBLE);
         final boolean eligible =
                 AppLockManager.isPinEnabled(this)
                         && AppLockManager.isBiometricEnabled(this)
@@ -281,7 +300,7 @@ public class PinLockActivity extends AppCompatActivity {
                                 @Override
                                 public void onAuthenticationSucceeded(
                                         final BiometricPrompt.AuthenticationResult result) {
-                                    AppLockManager.unlock();
+                                    AppLockManager.onUnlockSuccess();
                                     setResult(Activity.RESULT_OK);
                                     finish();
                                 }
@@ -343,6 +362,46 @@ public class PinLockActivity extends AppCompatActivity {
         subtitleView.setText(message);
         subtitleView.setVisibility(View.VISIBLE);
         vibrateError();
+    }
+
+    private void showResetWipeDialog() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.pin_reset_wipe_title)
+                .setMessage(R.string.pin_reset_wipe_message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(
+                        R.string.pin_reset_wipe_confirm, (dialog, which) -> wipeLocalData())
+                .show();
+    }
+
+    private void wipeLocalData() {
+        final ActivityManager activityManager =
+                (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        if (activityManager != null) {
+            try {
+                // Wipes the database, OMEMO keys, caches and preferences in one go and
+                // restarts the process, so the app comes up as freshly installed.
+                activityManager.clearApplicationUserData();
+                return;
+            } catch (final Throwable throwable) {
+                Log.w(Config.LOGTAG, "clearApplicationUserData failed", throwable);
+            }
+        }
+        wipeLocalDataFallback();
+    }
+
+    private void wipeLocalDataFallback() {
+        try {
+            final DatabaseBackend backend = DatabaseBackend.getInstance(this);
+            for (final Account account : backend.getAccounts()) {
+                backend.deleteAccount(account);
+            }
+        } catch (final Throwable throwable) {
+            Log.w(Config.LOGTAG, "fallback data wipe failed", throwable);
+        }
+        AppLockManager.disablePin(this);
+        setResult(Activity.RESULT_CANCELED);
+        finish();
     }
 
     private void showSystemKeyboard() {

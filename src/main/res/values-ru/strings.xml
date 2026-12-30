@@ -700,6 +700,10 @@
     <string name="pin_system_unlock_title">Разблокируйте приложение</string>
     <string name="pin_system_unlock_subtitle">Используйте отпечаток пальца, лицо или данные устройства</string>
     <string name="pin_unlock_device">Разблокировать</string>
+    <string name="pin_forgot_button">Забыли ПИН-код?</string>
+    <string name="pin_reset_wipe_title">Сбросить ПИН-код и очистить данные?</string>
+    <string name="pin_reset_wipe_message">Чтобы сбросить забытый ПИН-код без угрозы для конфиденциальности, все локальные аккаунты и кэш сообщений на этом устройстве будут удалены. После этого вы сможете войти в аккаунт заново.</string>
+    <string name="pin_reset_wipe_confirm">Очистить и сбросить</string>
     <string name="encrypting_message">Зашифровать сообщение</string>
     <string name="not_fetching_history_retention_period">Сообщения не загружаются в соответствии с локальным сроком хранения.</string>
     <string name="transcoding_video">Сжатие видео</string>
