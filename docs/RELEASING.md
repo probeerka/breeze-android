@@ -106,16 +106,23 @@ git push origin v1.0.0
 3. **Публикацию в GitHub Releases** (`softprops/action-gh-release@v2`): создаётся
    релиз для тега с автогенерируемыми заметками (`generate_release_notes: true`) и
    прикреплённым APK.
-4. **Выкладку APK на VPS** по SCP в `/data/fdroid/releases/` (или в каталог из секрета
-   `FDROID_RELEASE_TARGET`, если он задан).
+4. **Формирование changelog** `dist/<versionCode>.txt` рядом с APK: для релиза —
+   список коммитов от предыдущего тега `v*` (или последние 15 коммитов, если тегов
+   ещё не было). Файл загружается артефактом и выкладывается на VPS вместе с APK.
+5. **Выкладку APK и changelog на VPS** по SCP в `/data/fdroid/releases/` (или в
+   каталог из секрета `FDROID_RELEASE_TARGET`, если он задан).
 
-Для сравнения: обычные сборки веток получают суффикс `+<метка-ветки>.<номер-сборки>`,
-имя `breeze-<метка>-b<N>.apk` и выкладываются в `/data/fdroid/updates/`.
+Для сравнения: обычные сборки веток (nightly) получают суффикс `+<метка-ветки>.<номер-сборки>`,
+имя `breeze-<метка>-b<N>.apk`, changelog с заголовком `Ветка: <имя> (<sha>)` и списком
+коммитов ветки относительно `origin/trunk` (для пуша в сам `trunk` — последние 5
+коммитов), и выкладываются в `/data/fdroid/nightly/updates/`.
 
 ### Замечания по версионированию
 
-- `versionCode` передаётся в Gradle как `42026 + <номер запуска>` — он монотонно растёт
-  между сборками, чего требует F-Droid для обновлений.
+- `versionCode` вычисляется в шаге `Set release metadata` как `42026 + <номер запуска>`
+  (env `VERSION_CODE`) и передаётся в Gradle через `-PversionCode`; он монотонно растёт
+  между сборками, чего требует F-Droid для обновлений. То же значение используется для
+  имени changelog-файла `<versionCode>.txt`.
 - Базовое `versionName` берётся из `git describe`; при checkout тега HEAD точно на теге,
   поэтому describe-значение совпадает с именем тега (например, `v1.0.0`).
 - В `build.gradle` поддерживаются только `-PversionCode` и `-PversionNameSuffix`
@@ -127,7 +134,7 @@ git push origin v1.0.0
 ## 5. Пользовательский F-Droid-репозиторий на VPS (опционально)
 
 Каталог `/data/fdroid/releases/` — приёмник релизных APK из тегов. Если хотите, чтобы
-пользователи получали именно релизы (а не веточные сборки из `/data/fdroid/updates/`),
+пользователи получали именно релизы (а не веточные сборки из `/data/fdroid/nightly/updates/`),
 поднимите над этим каталогом второй инстанс репозитория:
 
 1. **Сгенерируйте индекс репозитория.** F-Droid-клиентам нужен валидный индекс
@@ -150,14 +157,48 @@ git push origin v1.0.0
 
 3. **Подключите репозиторий в клиенте**: добавьте адрес
    `https://releases.example.com/` в настройки сторонних репозиториев F-Droid в Breeze.
-   Можно оставить и основной репозиторий с `/data/fdroid/updates/` — клиент будет
+   Можно оставить и основной репозиторий с `/data/fdroid/nightly/updates/` — клиент будет
    предлагать обновления из обоих источников, выбирая наибольший `versionCode`.
 
 Альтернатива Caddy — второй инстанс `fdroid server` (отдельный процесс со своим
 config-каталогом и портом), корнем репозитория которого служит
 `/data/fdroid/releases/`; тогда Caddy проксирует запросы на его порт.
 
-## 6. Чек-лист релиза
+## 6. Метаданные и иконка F-Droid на VPS
+
+Комплект метаданных лежит в [`docs/fdroid-metadata/`](fdroid-metadata/): иконка
+`icon.png` (512×512) и каталог `org.breezexmpp.android/` с описаниями для локалей
+`ru-RU` и `en-US` (`title.txt`, `short_description.txt`, `full_description.txt`).
+Workflow выкладывает на VPS только APK и changelog `<versionCode>.txt`; метаданные
+копируются на сервер вручную при их изменении.
+
+1. Скопируйте комплект в оба корня репозитория (релизный и nightly):
+
+   ```bash
+   rsync -av docs/fdroid-metadata/ <user>@<vps>:/data/fdroid/
+   rsync -av docs/fdroid-metadata/ <user>@<vps>:/data/fdroid/nightly/
+   ```
+
+   В каждом корне ожидаются `icon.png` и `org.breezexmpp.android/{ru-RU,en-US}/*.txt`.
+   Если генератор индекса ждёт стандартную раскладку fdroidserver, перенесите иконку
+   в `icons/org.breezexmpp.android.png`.
+
+2. Добавьте обработку `*.txt` в циклы `inotifywait` обоих контейнеров (`fdroid` и
+   `fdroid-nightly`), чтобы изменение метаданных или arrival нового changelog
+   запускали пересборку индекса так же, как новый APK:
+
+   ```bash
+   inotifywait -m -r -e close_write --format '%w%f' /data/fdroid/ |
+   while read -r CHANGED; do
+     case "$CHANGED" in
+       *.apk|*.txt) fdroid update ;;  # адаптируйте под свой скрипт контейнера
+     esac
+   done
+   ```
+
+   Повторите для контейнера `fdroid-nightly` с каталогом `/data/fdroid/nightly/`.
+
+## 7. Чек-лист релиза
 
 - [ ] `trunk` актуальна, все проверенные `feature/*` смержены через `--no-ff`
 - [ ] `.\gradlew.bat compileCheogramFreeDebugJavaWithJavac -q` — успешно
@@ -165,5 +206,6 @@ config-каталогом и портом), корнем репозитория 
       модуль перезагружен на Prosody
 - [ ] Тег `vX.Y.Z` создан и запушен
 - [ ] Workflow «Build APK» отработал зелёным
-- [ ] APK опубликован в GitHub Releases и лежит в `/data/fdroid/releases/`
+- [ ] APK и changelog `<versionCode>.txt` опубликованы в GitHub Releases и лежат в `/data/fdroid/releases/`
+- [ ] (если менялись описания) метаданные скопированы в `/data/fdroid/` и `/data/fdroid/nightly/`
 - [ ] (если используется свой репозиторий) `fdroid update` выполнен, индекс обновлён

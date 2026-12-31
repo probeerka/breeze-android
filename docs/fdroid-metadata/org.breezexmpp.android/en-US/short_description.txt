@@ -1,0 +1,1 @@
+Free XMPP client with OMEMO encryption and scheduled messages

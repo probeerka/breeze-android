@@ -11,6 +11,8 @@ jobs:
     # softprops/action-gh-release needs write access to repository contents
     permissions:
       contents: write
+    outputs:
+      is_release: ${{ steps.release_meta.outputs.IS_RELEASE }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,20 +24,25 @@ jobs:
         run: echo "BRANCH_LABEL=$(echo '${{ github.ref_name }}' | sed -e 's|^feature/||' -e 's|[^a-zA-Z0-9._-]|-|g')" >> "$GITHUB_ENV"
 
       - name: Set release metadata
+        id: release_meta
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
             VERSION_TAG="${GITHUB_REF_NAME#v}"
             echo "IS_RELEASE=true" >> "$GITHUB_ENV"
+            echo "IS_RELEASE=true" >> "$GITHUB_OUTPUT"
             echo "VERSION_TAG=${VERSION_TAG}" >> "$GITHUB_ENV"
             echo "VERSION_NAME_ARG=-PversionName=${VERSION_TAG}" >> "$GITHUB_ENV"
             echo "VERSION_SUFFIX=" >> "$GITHUB_ENV"
             echo "APK_FILENAME=breeze-${VERSION_TAG}-b${GITHUB_RUN_NUMBER}.apk" >> "$GITHUB_ENV"
           else
             echo "IS_RELEASE=false" >> "$GITHUB_ENV"
+            echo "IS_RELEASE=false" >> "$GITHUB_OUTPUT"
             echo "VERSION_NAME_ARG=" >> "$GITHUB_ENV"
             echo "VERSION_SUFFIX=+${BRANCH_LABEL}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
             echo "APK_FILENAME=breeze-${BRANCH_LABEL}-b${GITHUB_RUN_NUMBER}.apk" >> "$GITHUB_ENV"
           fi
+          VERSION_CODE=$((42026 + GITHUB_RUN_NUMBER))
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -66,7 +73,7 @@ jobs:
           -Pandroid.injected.signing.store.password=$KEYSTORE_PASSWORD
           -Pandroid.injected.signing.key.alias=$KEY_ALIAS
           -Pandroid.injected.signing.key.password=$KEY_PASSWORD
-          -PversionCode=$((42026 + ${{ github.run_number }}))
+          -PversionCode=${{ env.VERSION_CODE }}
           ${{ env.VERSION_NAME_ARG }}
           -PversionNameSuffix=${{ env.VERSION_SUFFIX }}
           -PGIT_BRANCH=${{ github.ref_name }}
@@ -80,11 +87,34 @@ jobs:
           SRC_APK=$(ls build/outputs/apk/cheogramFree/release/*.apk | head -n 1)
           cp "$SRC_APK" "dist/${{ env.APK_FILENAME }}"
 
+          # Changelog for F-Droid: dist/<versionCode>.txt next to the APK
+          CHANGELOG="dist/${VERSION_CODE}.txt"
+          if [ "${IS_RELEASE}" = "true" ]; then
+            # --match "v*": в репозитории есть легаси-теги апстрима (2.x.y),
+            # их не считаем предыдущим релизом
+            PREV_TAG=$(git describe --tags --abbrev=0 --match "v*" "${GITHUB_REF_NAME}^" 2>/dev/null || echo "")
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"• %s" > "$CHANGELOG"
+            else
+              git log -n 15 --no-merges --pretty=format:"• %s" > "$CHANGELOG"
+            fi
+          else
+            {
+              echo "Ветка: ${GITHUB_REF_NAME} ($(git rev-parse --short HEAD))"
+              echo ""
+              if [ "${GITHUB_REF_NAME}" != "trunk" ] && git rev-parse --verify --quiet origin/trunk >/dev/null; then
+                git log "origin/trunk..HEAD" --no-merges --pretty=format:"• %s"
+              else
+                git log -n 5 --no-merges --pretty=format:"• %s"
+              fi
+            } > "$CHANGELOG"
+          fi
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: breeze-release-apk-${{ env.BRANCH_LABEL }}-${{ github.run_number }}
-          path: dist/*.apk
+          path: dist/*
 
       - name: Publish GitHub Release
         if: env.IS_RELEASE == 'true'
@@ -107,11 +137,12 @@ jobs:
       - name: Resolve deploy target
         env:
           FDROID_RELEASE_TARGET: ${{ secrets.FDROID_RELEASE_TARGET }}
+          IS_RELEASE: ${{ needs.build.outputs.is_release }}
         run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
+          if [ "${IS_RELEASE}" = "true" ]; then
             TARGET_DIR="${FDROID_RELEASE_TARGET:-/data/fdroid/releases/}"
           else
-            TARGET_DIR="/data/fdroid/updates/"
+            TARGET_DIR="/data/fdroid/nightly/updates/"
           fi
           echo "TARGET_DIR=${TARGET_DIR}" >> "$GITHUB_ENV"
 
@@ -122,6 +153,6 @@ jobs:
           port: ${{ secrets.PORT }}
           username: ${{ secrets.FDROID_USER }}
           key: ${{ secrets.FDROID_SSH_KEY }}
-          source: "dist/*.apk"
+          source: "dist/*"
           target: ${{ env.TARGET_DIR }}
           strip_components: 1

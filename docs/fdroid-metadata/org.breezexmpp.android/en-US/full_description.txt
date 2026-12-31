@@ -1,0 +1,17 @@
+Breeze is a free Jabber (XMPP) client based on Conversations.
+
+Create your own JID or sign in with an existing account on any server:
+Jabber is provider-independent, so you can talk to users of other
+networks, including gateways to phone networks.
+
+Features:
+• End-to-end OMEMO encryption for one-on-one chats
+• Scheduled (delayed) messages via XEP-0901 (urn:custom:scheduled:1)
+• Group chats (MUC), mentions and reactions
+• Audio and video calls (Jingle)
+• Media and file attachments
+• Multiple accounts at the same time
+• Dark theme and flexible appearance settings
+
+Breeze contains no ads and no trackers. The source code is released
+under the GPL-3.0 license.
