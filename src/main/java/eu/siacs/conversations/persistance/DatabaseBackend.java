@@ -131,7 +131,7 @@ import im.conversations.android.xmpp.model.disco.info.InfoQuery;
 public class DatabaseBackend extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "history";
-    private static final int DATABASE_VERSION = 55;
+    private static final int DATABASE_VERSION = 56;
 
     /** Filter types for {@link #getFilteredMessages(Conversation, int, int)}. */
     public static final int FILTER_ALL = 0;
@@ -630,14 +630,7 @@ public class DatabaseBackend extends SQLiteOpenHelper {
             }
 
             if (cheogramVersion < 16) {
-                db.execSQL(
-                    "ALTER TABLE cheogram." + Message.TABLENAME + " " +
-                    "ADD COLUMN forward_from_jid TEXT"
-                );
-                db.execSQL(
-                    "ALTER TABLE cheogram." + Message.TABLENAME + " " +
-                    "ADD COLUMN forward_message_uuid TEXT"
-                );
+                ensureForwardColumns(db);
                 db.execSQL("PRAGMA cheogram.user_version = 16");
             }
 
@@ -653,6 +646,65 @@ public class DatabaseBackend extends SQLiteOpenHelper {
         db.rawQuery("PRAGMA secure_delete=ON", null).close();
         db.execSQL("ATTACH DATABASE ? AS cheogram", new Object[]{context.getDatabasePath("cheogram").getPath()});
         cheogramMigrate(db);
+    }
+
+    @Override
+    public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        if (!db.isReadOnly()) {
+            // Safety net: guarantees the forward columns in the attached
+            // cheogram.messages table even when the main DB version already
+            // matches but the columns are missing (e.g. after importing an old
+            // .ceb backup, or when cheogramMigrate() returned early in the
+            // cheogramVersion < 15 branch and skipped migration 16).
+            ensureForwardColumns(db);
+        }
+    }
+
+    /**
+     * Idempotently ensures the forward columns exist in the attached
+     * cheogram.messages table. updateMessage() writes forward_from_jid /
+     * forward_message_uuid through Message.getCheogramContentValues(), so a
+     * missing column crashes with "no such column: forward_from_jid".
+     * <p>
+     * The columns must NOT be added to the main messages table: message reads
+     * use "SELECT * FROM messages LEFT JOIN cheogram.messages USING (uuid)",
+     * and a same-named column in the main table would shadow the cheogram one
+     * (getColumnIndex returns the first match), breaking the forward feature.
+     */
+    private void ensureForwardColumns(SQLiteDatabase db) {
+        boolean tableExists = false;
+        boolean hasForwardFromJid = false;
+        boolean hasForwardMessageUuid = false;
+        try (final Cursor cursor = db.rawQuery("PRAGMA cheogram.table_info(messages)", null)) {
+            final int nameIndex = cursor.getColumnIndex("name");
+            while (cursor.moveToNext()) {
+                tableExists = true;
+                final String columnName = cursor.getString(nameIndex);
+                if (Message.FORWARD_FROM_JID.equals(columnName)) {
+                    hasForwardFromJid = true;
+                } else if (Message.FORWARD_MESSAGE_UUID.equals(columnName)) {
+                    hasForwardMessageUuid = true;
+                }
+            }
+        } catch (final SQLiteException e) {
+            Log.w(Config.LOGTAG, "could not inspect cheogram.messages for forward columns", e);
+            return;
+        }
+        if (!tableExists) {
+            // cheogramMigrate() creates the table; nothing to alter yet.
+            return;
+        }
+        if (!hasForwardFromJid) {
+            db.execSQL(
+                    "ALTER TABLE cheogram." + Message.TABLENAME + " ADD COLUMN "
+                            + Message.FORWARD_FROM_JID + " TEXT");
+        }
+        if (!hasForwardMessageUuid) {
+            db.execSQL(
+                    "ALTER TABLE cheogram." + Message.TABLENAME + " ADD COLUMN "
+                            + Message.FORWARD_MESSAGE_UUID + " TEXT");
+        }
     }
 
     @Override
@@ -1389,6 +1441,10 @@ public class DatabaseBackend extends SQLiteOpenHelper {
                             + Message.NOTIFY_MODE
                             + " TEXT DEFAULT 'normal'");
         }
+        // Guarantee the forward columns in the attached cheogram.messages table
+        // regardless of which version branches ran above: the cheogram DB keeps
+        // its own user_version, independent of DATABASE_VERSION.
+        ensureForwardColumns(db);
     }
 
     private void canonicalizeJids(SQLiteDatabase db) {
