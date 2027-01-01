@@ -104,6 +104,7 @@ import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.ui.util.PendingItem;
 import eu.siacs.conversations.utils.AccountUtils;
 import eu.siacs.conversations.utils.CryptoHelper;
+import eu.siacs.conversations.utils.EndpointCacheManager;
 import eu.siacs.conversations.utils.Resolver;
 import eu.siacs.conversations.utils.SSLSockets;
 import eu.siacs.conversations.utils.SocksSocketFactory;
@@ -265,6 +266,8 @@ public class XmppConnection implements Runnable {
     private static ScheduledExecutorService SCHEDULER = Executors.newScheduledThreadPool(1);
     private boolean dane = false;
     private final ClassToInstanceMap<AbstractManager> managers;
+    private static final int FAST_PATH_CONNECT_TIMEOUT_MS = 3000;
+    private boolean lastEndpointDirectTls = false;
 
     public XmppConnection(final Account account, final XmppConnectionService service) {
         this.account = account;
@@ -458,6 +461,61 @@ public class XmppConnection implements Runnable {
                 if (hardcoded) {
                     results.addAll(Resolver.fromHardCoded(hostname, account.getPort()));
                 } else {
+                    // Fast path: try the last successful endpoint before paying for a full DNS
+                    // SRV lookup. Skipped while a resume location or see-other-host redirect is
+                    // pending, because those must take precedence over the cached endpoint.
+                    final EndpointCacheManager.CachedEndpoint cachedEndpoint =
+                            EndpointCacheManager.getCachedEndpoint(mXmppConnectionService, domain);
+                    final StreamId pendingStreamId = this.streamId;
+                    if (cachedEndpoint != null
+                            && this.seeOtherHostResolverResult == null
+                            && (pendingStreamId == null || pendingStreamId.location == null)) {
+                        Log.d(
+                                Config.LOGTAG,
+                                account.getJid().asBareJid()
+                                        + ": trying cached endpoint "
+                                        + cachedEndpoint);
+                        Socket fastSocket = null;
+                        try {
+                            fastSocket = new Socket();
+                            fastSocket.connect(
+                                    new InetSocketAddress(
+                                            cachedEndpoint.getIp(), cachedEndpoint.getPort()),
+                                    FAST_PATH_CONNECT_TIMEOUT_MS);
+                            fastSocket.setSoTimeout(Config.SOCKET_TIMEOUT * 1000);
+                            features.encryptionEnabled = cachedEndpoint.isDirectTls();
+                            if (features.encryptionEnabled) {
+                                fastSocket = upgradeSocketToTls(fastSocket);
+                            }
+                            if (!startXmpp(fastSocket)) {
+                                throw new IOException("cached endpoint did not speak xmpp");
+                            }
+                        } catch (final InterruptedException e) {
+                            Log.d(
+                                    Config.LOGTAG,
+                                    account.getJid().asBareJid()
+                                            + ": thread was interrupted during fast path attempt");
+                            return;
+                        } catch (final Throwable e) {
+                            Log.d(
+                                    Config.LOGTAG,
+                                    account.getJid().asBareJid()
+                                            + ": cached endpoint failed ("
+                                            + e.getMessage()
+                                            + "), falling back to DNS SRV lookup");
+                            EndpointCacheManager.invalidate(mXmppConnectionService, domain);
+                            if (fastSocket != null) {
+                                FileBackend.close(fastSocket);
+                                fastSocket = null;
+                            }
+                        }
+                        if (fastSocket != null) {
+                            localSocket = fastSocket;
+                            this.lastEndpointDirectTls = cachedEndpoint.isDirectTls();
+                            processStream();
+                            return;
+                        }
+                    }
                     results.addAll(Resolver.resolve(domain));
                 }
                 if (Thread.currentThread().isInterrupted()) {
@@ -562,6 +620,7 @@ public class XmppConnection implements Runnable {
                             }
                             this.currentResolverResult = result;
                             this.seeOtherHostResolverResult = null;
+                            this.lastEndpointDirectTls = result.isDirectTls();
                             break; // successfully connected to server that speaks xmpp
                         } else {
                             FileBackend.close(localSocket);
@@ -1266,7 +1325,42 @@ public class XmppConnection implements Runnable {
         Log.d(
                 Config.LOGTAG,
                 account.getJid().asBareJid() + ": online with resource " + account.getResource());
+        cacheSuccessfulEndpoint();
         changeState(Account.State.ONLINE);
+    }
+
+    /**
+     * Remembers the endpoint of a fully authenticated connection so the next reconnect can try it
+     * first. Only relevant when the server/port are discovered via DNS (no manual hostname, no
+     * Tor), which is exactly when the fast path applies.
+     */
+    private void cacheSuccessfulEndpoint() {
+        final Socket socket = this.socket;
+        if (socket == null || socket.isClosed()) {
+            return;
+        }
+        if (appSettings.isUseTor() || account.isOnion()) {
+            return;
+        }
+        if (appSettings.isExtendedConnectionOptions() && !account.getHostname().trim().isEmpty()) {
+            return;
+        }
+        final String domain = account.getServer();
+        if (domain == null || domain.isEmpty()) {
+            return;
+        }
+        final String ip = socket.getInetAddress().getHostAddress();
+        final int port = socket.getPort();
+        EndpointCacheManager.saveEndpoint(
+                mXmppConnectionService,
+                domain,
+                ip,
+                port,
+                this.lastEndpointDirectTls,
+                domain);
+        Log.d(
+                Config.LOGTAG,
+                account.getJid().asBareJid() + ": cached endpoint " + ip + ":" + port);
     }
 
     private void processFailed(final Failed failed, final boolean sendBindRequest) {
